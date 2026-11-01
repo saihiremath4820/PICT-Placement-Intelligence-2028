@@ -1,0 +1,110 @@
+const express = require("express");
+const { requireAuth, requireRoles } = require("../middleware/auth");
+const SelectionRecord = require("../models/SelectionRecord");
+const StudentRoster = require("../models/StudentRoster");
+const { parse } = require("csv-parse/sync");
+const { normalizeName, matchSelectionsToRoster } = require("../services/rosterMatcher");
+
+const router = express.Router();
+router.use(requireAuth, requireRoles("admin", "tpo"));
+
+
+router.get("/selections/review", async (req, res, next) => {
+  try {
+    const data = await SelectionRecord.find({ collegeId: req.user.collegeId })
+      .sort({ company: 1, driveId: 1, studentNameSnapshot: 1 })
+      .limit(1000)
+      .select("studentNameSnapshot company driveId driveTitleOrRole branch branchAttributionStatus verificationStatus visibility publicationApprovalStatus")
+      .lean();
+    res.json({ data, total: data.length });
+  } catch (error) { next(error); }
+});
+
+router.post("/roster/import", async (req, res, next) => {
+  try {
+    const csvText = req.body?.csv;
+    if (typeof csvText !== "string" || !csvText.trim()) return res.status(400).json({ message: "Provide the official roster CSV text" });
+    const rows = parse(csvText, { columns: true, skip_empty_lines: true, trim: true });
+    if (rows.length > 10000) return res.status(413).json({ message: "Roster import is limited to 10,000 rows" });
+    const docs = rows.map((row) => ({
+      collegeId: req.user.collegeId,
+      batch: String(row.batch || "2028"),
+      fullName: String(row.fullName || "").trim(),
+      normalizedName: normalizeName(row.fullName || ""),
+      rollNumber: String(row.rollNumber || "").trim(),
+      branch: String(row.branch || "").trim(),
+      importedBy: req.user._id,
+      sourceFile: "official student masterlist"
+    }));
+    if (docs.some((row) => !row.fullName || !row.normalizedName || !row.rollNumber || !row.branch)) {
+      return res.status(400).json({ message: "Each roster row needs fullName, rollNumber and branch columns" });
+    }
+    const result = await StudentRoster.bulkWrite(docs.map((doc) => ({
+      updateOne: { filter: { collegeId: doc.collegeId, batch: doc.batch, rollNumber: doc.rollNumber }, update: { $set: doc }, upsert: true }
+    })), { ordered: false });
+    res.status(201).json({ inserted: result.upsertedCount, updated: result.modifiedCount, received: docs.length });
+  } catch (error) { next(error); }
+});
+
+router.post("/selections/import", async (req, res, next) => {
+  try {
+    const records = req.body?.records;
+    if (!Array.isArray(records) || records.length === 0) return res.status(400).json({ message: "Provide a non-empty records array" });
+    if (records.length > 5000) return res.status(413).json({ message: "Import is limited to 5,000 records per request" });
+    const docs = records.map((item) => ({
+      collegeId: req.user.collegeId,
+      batch: String(item.cohortLabel || item.batch || "2028").match(/20\d{2}/)?.[0] || "2028",
+      recordId: String(item.recordId || "").trim(),
+      studentNameSnapshot: String(item.studentName || item.studentNameSnapshot || "").trim(),
+      studentId: null,
+      rollNumber: null,
+      branch: null,
+      branchAttributionStatus: "pending_official_student_master_match",
+      company: String(item.company || "").trim(),
+      driveId: String(item.driveId || "").trim(),
+      driveRecordKind: String(item.driveRecordKind || "internship-drive").replace(/-/g, "_"),
+      driveTitleOrRole: item.driveTitleOrRole || "",
+      selectionType: item.selectionType || "internship",
+      selectionStatus: item.selectionStatus || "selected_announced",
+      selectionAnnouncedAt: item.selectionAnnouncedAt || null,
+      selectionAnnouncementReference: item.selectionAnnouncementReference || "",
+      sourceGroup: item.sourceGroup || "",
+      sourceGroupIsBranchSpecific: false,
+      furtherDriveRestriction: item.furtherDriveRestriction || "",
+      restrictionSourceText: item.restrictionSourceText || "",
+      restrictionEnforcement: "record_only_requires_TPO_review",
+      sourceMatchStatus: item.sourceMatchStatus || "source_extracted",
+      officialRosterMatchStatus: "pending_official_student_master_match",
+      sourceFile: item.sourceFile || "",
+      verificationStatus: "source_extracted",
+      visibility: "campus",
+      publicationApprovalStatus: "pending"
+    }));
+    const invalid = docs.find((doc) => !doc.recordId || !doc.studentNameSnapshot || !doc.company || !doc.driveId);
+    if (invalid) return res.status(400).json({ message: "Each record needs recordId, studentName, company and driveId" });
+    const result = await SelectionRecord.bulkWrite(docs.map((doc) => ({ updateOne: { filter: { collegeId: req.user.collegeId, recordId: doc.recordId }, update: { $setOnInsert: doc }, upsert: true } })), { ordered: false });
+    res.status(201).json({ message: "Import processed. Existing record IDs were not overwritten.", inserted: result.upsertedCount, matchedExisting: result.matchedCount });
+  } catch (error) { next(error); }
+});
+
+router.post("/roster/match", async (req, res, next) => {
+  try {
+    const result = await matchSelectionsToRoster({ collegeId: req.user.collegeId, batch: req.body?.batch || "2028" });
+    res.json({ message: "Roster matching completed. Ambiguous names require manual review.", ...result });
+  } catch (error) { next(error); }
+});
+
+router.patch("/selections/:id/approval", async (req, res, next) => {
+  try {
+    const { publicationApprovalStatus, visibility } = req.body || {};
+    if (!['pending', 'approved', 'rejected'].includes(publicationApprovalStatus)) return res.status(400).json({ message: "Invalid publication approval status" });
+    if (visibility && !['campus', 'public', 'private'].includes(visibility)) return res.status(400).json({ message: "Invalid visibility" });
+    const update = { publicationApprovalStatus, visibility: visibility || "campus" };
+    if (publicationApprovalStatus === "approved") { update.publicationApprovedBy = req.user._id; update.publicationApprovedAt = new Date(); }
+    else { update.publicationApprovedBy = null; update.publicationApprovedAt = null; }
+    const record = await SelectionRecord.findOneAndUpdate({ _id: req.params.id, collegeId: req.user.collegeId }, update, { new: true });
+    if (!record) return res.status(404).json({ message: "Selection record not found" });
+    res.json({ data: record });
+  } catch (error) { next(error); }
+});
+module.exports = router;

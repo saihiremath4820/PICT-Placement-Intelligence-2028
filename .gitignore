@@ -1,0 +1,12 @@
+node_modules/
+.env
+.env.*
+!.env.example
+dist/
+coverage/
+.DS_Store
+*.log
+# Local source exports / student-level import files must never be committed.
+data/private/
+data/imports/
+server/uploads/

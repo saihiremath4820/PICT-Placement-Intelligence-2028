@@ -1,0 +1,18 @@
+{
+  "records": [
+    {
+      "recordId": "unique-source-record-id",
+      "studentName": "Example Student",
+      "company": "Example Company",
+      "driveId": "example-company-internship-2026",
+      "driveRecordKind": "internship_drive",
+      "selectionType": "internship",
+      "selectionStatus": "selected_announced",
+      "selectionAnnouncedAt": "2026-09-15",
+      "sourceGroup": "TY E&TC 2028",
+      "sourceGroupIsBranchSpecific": false,
+      "visibility": "campus",
+      "publicationApprovalStatus": "pending"
+    }
+  ]
+}

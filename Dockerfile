@@ -19,6 +19,8 @@ COPY server/package.json ./package.json
 COPY server/src ./src
 COPY server/scripts ./scripts
 COPY --from=client-build /build/client/dist /app/client/dist
+COPY shared/ /app/shared/
+RUN node -e "const c = require('/app/shared/academicCalendar.json'); if (!c.transitionDate || !c.timeZone) process.exit(1);"
 USER node
 EXPOSE 5000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 CMD node -e "fetch('http://127.0.0.1:5000/api/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"

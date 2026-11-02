@@ -3,6 +3,7 @@ WORKDIR /build/client
 COPY client/package.json ./
 RUN npm install --no-audit --no-fund
 COPY client/ ./
+COPY shared/ /build/shared/
 RUN npm run build
 
 FROM node:22-alpine AS server-dependencies

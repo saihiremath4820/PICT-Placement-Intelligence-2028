@@ -1,39 +1,13 @@
-import { useEffect, useState } from "react";
-import { NavLink, Route, Routes, useNavigate } from "react-router-dom";
-import { BarChart3, Building2, GraduationCap, LayoutDashboard, LogOut, Search, ShieldCheck } from "lucide-react";
+import { lazy, Suspense, useEffect, useState } from "react";
+import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import api from "./services/api";
-import Login from "./pages/Login";
-import Dashboard from "./pages/Dashboard";
-import Selections from "./pages/Selections";
-import Companies from "./pages/Companies";
-import AdminTools from "./pages/AdminTools";
+const Login = lazy(() => import("./pages/Login"));
+const Selections = lazy(() => import("./pages/Selections"));
+const AdminTools = lazy(() => import("./pages/AdminTools"));
+const PublicAnalyticsPage = lazy(() => import("./pages/PublicAnalyticsPage"));
+import { CompanyProfile, DriveDetail, FeedbackPage, PublicLayout } from "./pages/PublicPages";
+import PublicHome from "./pages/PublicHome";
+import PublicCompanies from "./pages/PublicCompanies";
 
-function Shell({ user, onLogout }) {
-  const nav = [
-    { to: "/", label: "Overview", icon: LayoutDashboard, end: true },
-    { to: "/selections", label: "Selected students", icon: GraduationCap },
-    { to: "/companies", label: "Companies", icon: Building2 },
-    ...(user.role === "admin" || user.role === "tpo" ? [{ to: "/admin", label: "Admin tools", icon: ShieldCheck }] : [])
-  ];
-  return <div className="app-shell">
-    <aside className="sidebar">
-      <div className="brand"><div className="brand-mark">PI</div><div><strong>Placement Intelligence</strong><small>PICT · Batch 2028</small></div></div>
-      <div className="nav-label">WORKSPACE</div>
-      <nav>{nav.map(({to,label,icon:Icon,end}) => <NavLink key={to} to={to} end={end} className={({isActive}) => isActive ? "nav-link active" : "nav-link"}><Icon size={18}/><span>{label}</span></NavLink>)}</nav>
-      {user.role === "admin" || user.role === "tpo" ? <div className="admin-note"><ShieldCheck size={17}/><span>Administrator access</span></div> : null}
-      <div className="sidebar-bottom"><div className="user-chip"><div className="avatar">{user.fullName?.slice(0,1)?.toUpperCase() || "U"}</div><div className="user-meta"><b>{user.fullName}</b><small>{user.role}</small></div><button className="icon-button" onClick={onLogout} title="Log out"><LogOut size={17}/></button></div></div>
-    </aside>
-    <main className="main-area"><header className="topbar"><div className="breadcrumbs">PICT 2028 <span>/</span> Placement Intelligence</div><div className="topbar-right"><span className="live-dot"/> Campus workspace</div></header><div className="page-content"><Routes><Route path="/" element={<Dashboard/>}/><Route path="/selections" element={<Selections/>}/><Route path="/companies" element={<Companies/>}/>{(user.role === "admin" || user.role === "tpo") && <Route path="/admin" element={<AdminTools/>}/>}<Route path="*" element={<Dashboard/>}/></Routes></div></main>
-  </div>;
-}
-
-export default function App() {
-  const [user, setUser] = useState(null);
-  const [checking, setChecking] = useState(true);
-  const navigate = useNavigate();
-  useEffect(() => { api.get("/auth/me").then(r => setUser(r.data.user)).catch(() => setUser(null)).finally(() => setChecking(false)); }, []);
-  async function logout() { await api.post("/auth/logout").catch(() => {}); setUser(null); navigate("/login"); }
-  if (checking) return <div className="loading-screen">Loading Placement Intelligence…</div>;
-  if (!user) return <Routes><Route path="*" element={<Login onSuccess={setUser}/>}/></Routes>;
-  return <Shell user={user} onLogout={logout}/>;
-}
+function Protected({user,children,roles}) { const location=useLocation(); if(!user)return <Navigate to="/login" state={{from:location.pathname}} replace/>; if(roles&&!roles.includes(user.role))return <Navigate to="/" replace/>; return children; }
+export default function App(){const [user,setUser]=useState(null);const [checking,setChecking]=useState(true);const navigate=useNavigate();useEffect(()=>{api.get("/auth/me").then(r=>setUser(r.data.user)).catch(()=>setUser(null)).finally(()=>setChecking(false));},[]);async function logout(){await api.post("/auth/logout").catch(()=>{});setUser(null);navigate("/");}if(checking)return <div className="loading-screen">Loading PICT Placement Intelligence…</div>;return <Suspense fallback={<div className="loading-screen" role="status">Loading page…</div>}><Routes><Route path="/login" element={user?<Navigate to="/admin" replace/>:<Login onSuccess={setUser}/>}/><Route path="/admin/*" element={<Protected user={user} roles={["admin","tpo"]}><AdminTools/></Protected>}/><Route path="/selected-students" element={<Protected user={user}><PublicLayout user={user} onLogout={logout}><Selections/></PublicLayout></Protected>}/><Route path="/feedback" element={<PublicLayout user={user}><FeedbackPage/></PublicLayout>}/><Route path="/correction" element={<PublicLayout user={user}><FeedbackPage kind="correction"/></PublicLayout>}/><Route path="/companies" element={<PublicLayout user={user}><PublicCompanies/></PublicLayout>}/><Route path="/companies/:slug" element={<PublicLayout user={user}><CompanyProfile user={user}/></PublicLayout>}/><Route path="/drives/:driveId" element={<PublicLayout user={user}><DriveDetail/></PublicLayout>}/>{["/selections","/branches","/pay","/eligibility","/timeline","/updates","/recap","/about"].map(path=><Route key={path} path={path} element={<PublicLayout user={user}><PublicAnalyticsPage path={path}/></PublicLayout>}/>)}<Route path="/" element={<PublicLayout user={user} onLogout={logout}><PublicHome/></PublicLayout>}/><Route path="*" element={<Navigate to="/" replace/>}/></Routes></Suspense>}

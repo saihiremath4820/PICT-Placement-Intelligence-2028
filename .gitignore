@@ -4,9 +4,43 @@ node_modules/
 !.env.example
 dist/
 coverage/
+client/test-results/
+client/playwright-report/
 .DS_Store
 *.log
 # Local source exports / student-level import files must never be committed.
 data/private/
 data/imports/
+private-import-staging/
 server/uploads/
+.vercel/
+
+# Local credentials and private configuration.
+**/.env
+**/.env.*
+!**/.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.token
+*.secret
+credentials.*
+secrets.*
+*service-account*.json
+
+# Original chat exports and student-level source/import datasets.
+**/WhatsApp Chat*.txt
+**/WhatsApp Chat*.zip
+**/WhatsApp Chat*/*.txt
+**/*Selection_Source_Metadata_Patch*.json
+**/*Selection_Source_Audit*.csv
+**/*Selection_Import_Staging*.json
+**/*Student*Import*.json
+**/*Student*Import*.csv
+
+# Database backups/exports and generated browser artifacts.
+**/atlas-backups/
+*.ejsonl
+*.bson
+*.dump

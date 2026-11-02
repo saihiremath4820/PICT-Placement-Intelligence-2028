@@ -2,11 +2,21 @@ const express = require("express");
 const { requireAuth, requireRoles } = require("../middleware/auth");
 const SelectionRecord = require("../models/SelectionRecord");
 const StudentRoster = require("../models/StudentRoster");
+const FeedbackSubmission = require("../models/FeedbackSubmission");
 const { parse } = require("csv-parse/sync");
 const { normalizeName, matchSelectionsToRoster } = require("../services/rosterMatcher");
+const { writeAudit } = require("../services/audit");
 
 const router = express.Router();
 router.use(requireAuth, requireRoles("admin", "tpo"));
+
+// All imports must pass the preview/confirmation contract in adminCatalog.
+router.post("/selections/import", (_req, res) => res.status(428).json({ message: "Preview and confirm this import through /api/admin/imports/preview and /confirm" }));
+router.post("/roster/import", (_req, res) => res.status(428).json({ message: "Preview and confirm this import through /api/admin/imports/preview and /confirm" }));
+router.get("/roster/summary", async (req,res,next) => { try { const base={collegeId:req.user.collegeId,batch:"2028"}; const [count,branches]=await Promise.all([StudentRoster.countDocuments(base),StudentRoster.aggregate([{$match:base},{$group:{_id:"$branch",students:{$sum:1}}},{$sort:{_id:1}}])]);res.json({count,branches,dataAvailable:count>0,source:"official roster import only"}); } catch(error){next(error);} });
+
+router.get("/submissions", async (req, res, next) => { try { const data = await FeedbackSubmission.find({ collegeId: req.user.collegeId }).sort({ createdAt: -1 }).limit(200).lean(); res.json({ data }); } catch (e) { next(e); } });
+router.patch("/submissions/:id", async (req, res, next) => { try { const { status, adminNote = "" } = req.body || {}; if (!["resolved","declined"].includes(status)) return res.status(400).json({ message: "Status must be resolved or declined" }); const row = await FeedbackSubmission.findOneAndUpdate({ _id: req.params.id, collegeId: req.user.collegeId }, { status, adminNote: String(adminNote).slice(0,1000) }, { returnDocument:"after", runValidators: true }); if (!row) return res.status(404).json({ message: "Submission not found" }); await writeAudit({req,action:"feedback_review",entityType:"FeedbackSubmission",entityId:row._id,summary:`${row.kind} submission ${status}`}); res.json({ data: row }); } catch (e) { next(e); } });
 
 
 router.get("/selections/review", async (req, res, next) => {
@@ -14,7 +24,7 @@ router.get("/selections/review", async (req, res, next) => {
     const data = await SelectionRecord.find({ collegeId: req.user.collegeId })
       .sort({ company: 1, driveId: 1, studentNameSnapshot: 1 })
       .limit(1000)
-      .select("studentNameSnapshot company driveId driveTitleOrRole branch branchAttributionStatus verificationStatus visibility publicationApprovalStatus")
+      .select("studentNameSnapshot company driveId driveTitleOrRole branch branchAttributionStatus verificationStatus visibility publicationApprovalStatus sourceFile sourceEvidence selectionAnnouncementReference restrictionSourceText furtherDriveRestriction")
       .lean();
     res.json({ data, total: data.length });
   } catch (error) { next(error); }
@@ -90,6 +100,7 @@ router.post("/selections/import", async (req, res, next) => {
 router.post("/roster/match", async (req, res, next) => {
   try {
     const result = await matchSelectionsToRoster({ collegeId: req.user.collegeId, batch: req.body?.batch || "2028" });
+    await writeAudit({req,action:"roster_match",entityType:"SelectionRecord",entityId:`batch-${req.body?.batch||"2028"}`,summary:"Matched selection records against official roster",changes:result});
     res.json({ message: "Roster matching completed. Ambiguous names require manual review.", ...result });
   } catch (error) { next(error); }
 });
@@ -102,8 +113,9 @@ router.patch("/selections/:id/approval", async (req, res, next) => {
     const update = { publicationApprovalStatus, visibility: visibility || "campus" };
     if (publicationApprovalStatus === "approved") { update.publicationApprovedBy = req.user._id; update.publicationApprovedAt = new Date(); }
     else { update.publicationApprovedBy = null; update.publicationApprovedAt = null; }
-    const record = await SelectionRecord.findOneAndUpdate({ _id: req.params.id, collegeId: req.user.collegeId }, update, { new: true });
+    const record = await SelectionRecord.findOneAndUpdate({ _id: req.params.id, collegeId: req.user.collegeId }, update, { returnDocument:"after" });
     if (!record) return res.status(404).json({ message: "Selection record not found" });
+    await writeAudit({req,action:"selection_approval",entityType:"SelectionRecord",entityId:record._id,summary:`Selection ${record.recordId} ${publicationApprovalStatus}/${update.visibility}`});
     res.json({ data: record });
   } catch (error) { next(error); }
 });

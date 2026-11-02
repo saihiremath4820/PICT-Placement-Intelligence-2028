@@ -1,0 +1,32 @@
+services:
+  - type: web
+    name: pict-placement-intelligence-2028
+    runtime: docker
+    healthCheckPath: /api/ready
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "5000"
+      - key: MONGO_URI
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+      - key: CRON_SECRET
+        sync: false
+      - key: COLLEGE_ID
+        value: PICT
+      - key: CLIENT_URL
+        sync: false
+      - key: TRUSTED_ORIGINS
+        sync: false
+  - type: cron
+    name: pict-placement-intelligence-publisher
+    runtime: docker
+    schedule: "*/5 * * * *"
+    dockerCommand: node scripts/publishScheduled.js
+    envVars:
+      - key: PUBLISHER_URL
+        sync: false
+      - key: CRON_SECRET
+        sync: false

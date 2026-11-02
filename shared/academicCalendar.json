@@ -1,0 +1,10 @@
+{
+  "batch": "2028",
+  "transitionDate": "2026-06-12",
+  "timeZone": "Asia/Kolkata",
+  "periods": {
+    "second_year": "Second year",
+    "third_year": "Third year",
+    "unassigned": "Academic period not known"
+  }
+}

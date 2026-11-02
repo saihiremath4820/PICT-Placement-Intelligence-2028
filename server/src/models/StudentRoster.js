@@ -2,6 +2,7 @@ const mongoose = require("mongoose");
 
 const StudentRosterSchema = new mongoose.Schema({
   collegeId: { type: String, required: true, index: true },
+  dataOrigin: { type: String, enum: ["production", "synthetic_demo"], default: "production", index: true },
   batch: { type: String, required: true, default: "2028" },
   userId: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
   fullName: { type: String, required: true, trim: true },

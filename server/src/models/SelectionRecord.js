@@ -2,6 +2,7 @@ const mongoose = require("mongoose");
 
 const SelectionRecordSchema = new mongoose.Schema({
   collegeId: { type: String, required: true, index: true },
+  dataOrigin: { type: String, enum: ["production", "synthetic_demo"], default: "production", index: true },
   batch: { type: String, required: true, default: "2028" },
   recordId: { type: String, required: true, trim: true },
   studentNameSnapshot: { type: String, required: true, trim: true },
@@ -30,6 +31,12 @@ const SelectionRecordSchema = new mongoose.Schema({
   sourceMatchStatus: { type: String, default: "source_extracted" },
   officialRosterMatchStatus: { type: String, default: "pending_official_student_master_match" },
   sourceFile: { type: String, default: "" },
+  sourceEvidence: { type: [{
+    lineStart: { type: Number, required: true },
+    lineEnd: { type: Number, required: true },
+    date: { type: Date, required: true },
+    messageKind: { type: String, required: true }
+  }], default: [] },
   verificationStatus: { type: String, enum: ["source_extracted", "roster_matched", "admin_verified", "disputed", "corrected"], default: "source_extracted" },
   visibility: { type: String, enum: ["campus", "public", "private"], default: "campus" },
   publicationApprovalStatus: { type: String, enum: ["pending", "approved", "rejected"], default: "pending" },

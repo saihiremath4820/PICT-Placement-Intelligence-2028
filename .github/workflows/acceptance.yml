@@ -1,0 +1,61 @@
+name: Acceptance checks
+
+on:
+  push:
+    branches: [main, feature/placed27-ui-full-rebuild]
+  pull_request:
+    branches: [main, feature/placed27-ui-full-rebuild]
+
+permissions:
+  contents: read
+
+jobs:
+  acceptance:
+    runs-on: ubuntu-24.04
+    services:
+      mongodb:
+        image: mongo:7.0
+        ports: [27017:27017]
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.adminCommand({ping:1}).ok'"
+          --health-interval 10s --health-timeout 5s --health-retries 10
+    env:
+      CI: true
+      NODE_ENV: test
+      PICT_TEST_MONGO_URI: mongodb://127.0.0.1:27017/pict_placement_intelligence_test
+      JWT_SECRET: acceptance-test-secret-not-for-production
+      CRON_SECRET: acceptance-cron-secret-not-for-production
+      COLLEGE_ID: PICT-TEST
+      CLIENT_URL: http://127.0.0.1:5173
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install workspace dependencies
+        run: |
+          npm install --no-audit --no-fund
+          npm --prefix server install --no-audit --no-fund
+          npm --prefix client install --no-audit --no-fund
+      - name: Server syntax checks
+        run: npm --prefix server run check
+      - name: Server unit and API tests (including Mongo persistence)
+        run: npm --prefix server test
+      - name: Production client build
+        run: npm --prefix client run build
+      - name: Install Chromium for responsive E2E
+        run: npx --prefix client playwright install --with-deps chromium
+      - name: Responsive UI E2E at desktop, tablet, and mobile sizes
+        run: npm --prefix client run test:e2e
+      - name: Verify patch whitespace
+        run: git diff --check
+      - name: Upload browser evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: placement-intelligence-browser-evidence
+          path: |
+            client/test-results/
+            client/playwright-report/
+          if-no-files-found: ignore
+          retention-days: 14

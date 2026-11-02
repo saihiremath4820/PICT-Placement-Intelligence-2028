@@ -1,0 +1,15 @@
+.git
+.github
+node_modules
+**/node_modules
+client/dist
+coverage
+**/*.log
+.env
+.env.*
+!.env.example
+data/private
+data/imports
+server/uploads
+docs/Placed27_REA_Reference_Captures
+docs/reference/placed27/reference-captures

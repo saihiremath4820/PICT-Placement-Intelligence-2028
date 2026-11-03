@@ -57,6 +57,7 @@ router.get("/companies",async(req,res,next)=>{try{
   ]);
   const selectionCounts=new Map(selectionGroups.map(row=>[row._id,row.count]));
   const period=requestedPeriod(req.query),ds=filterAcademicPeriod(allDrives,period);
+  const hasOpportunityFilters=["role","year","branch","academicPeriod"].some(key=>typeof req.query[key]==="string"&&req.query[key].length>0);
   const roles=[...new Set(allDrives.map(d=>d.driveType))].sort();
   const years=[...new Set(allDrives.flatMap(d=>[d.recruitmentYear,d.studentSeason]).filter(Boolean))].sort();
   const branches=[...new Set(allDrives.flatMap(d=>d.eligibleBranches||[]))].sort();
@@ -77,7 +78,7 @@ router.get("/companies",async(req,res,next)=>{try{
       internshipCount:drives.filter(d=>String(d.driveType).startsWith("internship")).length,
       fullTimeCount:drives.filter(d=>d.driveType==="full_time").length,outcomes,selectionSummary,
       latestActivity:drives.map(d=>d.dateAnnounced||d.announcedAt||d.driveDate||d.updatedAt).filter(Boolean).sort((a,b)=>new Date(b)-new Date(a))[0]||null};
-  }).filter(company=>company.driveCount>0||company.selectionSummary.displayedCount!==null||company.selectionSummary.suppressed||company.organizationType==="competition_organizer");
+  }).filter(company=>hasOpportunityFilters?company.driveCount>0:(company.driveCount>0||company.selectionSummary.displayedCount!==null||company.selectionSummary.suppressed||company.organizationType==="competition_organizer"));
   const sort=String(req.query.sort||"latest");
   rows.sort((a,b)=>sort==="name"?a.name.localeCompare(b.name):sort==="internships"?b.internshipCount-a.internshipCount:sort==="offers"?(b.outcomes.fullTimeOffers+b.outcomes.ppoOffers)-(a.outcomes.fullTimeOffers+a.outcomes.ppoOffers):new Date(b.latestActivity||0)-new Date(a.latestActivity||0));
   const total=rows.length;

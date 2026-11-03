@@ -57,9 +57,9 @@ async function pictPublicReleaseSnapshot(collegeId) {
     collegeId, sourceCatalog: "pict_2028", archived: { $ne: true }
   }).sort({ name: 1 }).lean();
   const [totalSelections, pendingCampusSelections, withheldSelections, selectionOnlyCohorts] = await Promise.all([
-    SelectionRecord.countDocuments({ collegeId, batch: "2028", sourceMatchStatus: "source_extracted" }),
-    SelectionRecord.countDocuments({ collegeId, batch: "2028", sourceMatchStatus: "source_extracted", visibility: "campus", publicationApprovalStatus: "pending" }),
-    SelectionRecord.countDocuments({ collegeId, batch: "2028", sourceMatchStatus: "source_extracted", $or: [{ visibility: "private" }, { publicationApprovalStatus: "rejected" }] }),
+    SelectionRecord.countDocuments({ collegeId, batch: "2028", sourceMatchStatus: "matched_in_original_chat_export" }),
+    SelectionRecord.countDocuments({ collegeId, batch: "2028", sourceMatchStatus: "matched_in_original_chat_export", visibility: "campus", publicationApprovalStatus: "pending" }),
+    SelectionRecord.countDocuments({ collegeId, batch: "2028", sourceMatchStatus: "matched_in_original_chat_export", $or: [{ visibility: "private" }, { publicationApprovalStatus: "rejected" }] }),
     Drive.countDocuments({ collegeId, batch: "2028", sourceCatalog: "pict_2028", recordKind: "selection_only", archived: { $ne: true } })
   ]);
   const linkedCompanyNames = [...new Set(drives.map(d => d.companyName))].sort();

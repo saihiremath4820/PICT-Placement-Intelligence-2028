@@ -146,3 +146,195 @@ test("isolated Mongo API workflows persist and retrieve authorized records",{ski
     throw error;
   }
 });
+
+
+test("PICT public release publishes the source catalogue and aggregate-only selection counts", { skip: !mongoUri && "Set PICT_TEST_MONGO_URI to a local isolated MongoDB test database to run" }, async (t) => {
+  assertIsolatedLocalTestUri(mongoUri);
+  const priorSecret=process.env.JWT_SECRET;
+  const priorCollege=process.env.COLLEGE_ID;
+  const secret=`pict-release-test-${randomUUID()}`;
+  process.env.JWT_SECRET=secret;
+  process.env.COLLEGE_ID="PICT";
+  let server;
+  const collegeId="PICT";
+  const batch="2028";
+  try{
+    await mongoose.connect(mongoUri,{serverSelectionTimeoutMS:5000});
+    await Promise.all([
+      User.deleteMany({collegeId}),
+      Company.deleteMany({collegeId,sourceCatalog:"pict_2028"}),
+      Drive.deleteMany({collegeId,sourceCatalog:"pict_2028"}),
+      SelectionRecord.deleteMany({collegeId,batch}),
+      AuditLog.deleteMany({collegeId})
+    ]);
+
+    const admin=await User.create({collegeId,fullName:"PICT Release Test Admin",email:"pict-release-admin@test.invalid",passwordHash:"test-only",role:"admin",active:true});
+    const token=jwt.sign({sub:String(admin._id),collegeId},secret,{expiresIn:"10m"});
+    const companyNames=["Barclays","Bloomberg","Cognisphere","Finarkein","General Mills","Siemens","TUF","BMC Helix","BNY","Mastercard","Dell Technologies"];
+    const companies=await Company.insertMany(companyNames.map((name,index)=>({
+      collegeId,name,normalizedName:name.toLowerCase().replace(/[^a-z0-9]+/g," ").trim(),
+      sourceCompanyId:`release-fixture-${index}`,sourceCatalog:"pict_2028",
+      organizationType:name==="Dell Technologies"?"competition_organizer":"employer",
+      identityVerificationStatus:"name_as_stated_in_source_pending_official_verification",
+      visibility:"campus",publicationApprovalStatus:"pending",reviewStatus:"pending_review"
+    })));
+    const companyByName=new Map(companies.map(row=>[row.name,row]));
+    const detailed=[
+      ["Barclays","barclays-fixture-drive","third_year"],
+      ["Bloomberg","bloomberg-fixture-drive","third_year"],
+      ["Cognisphere","cognisphere-fixture-drive","third_year"],
+      ["Finarkein","finarkein-fixture-drive","third_year"],
+      ["General Mills","general-mills-fixture-drive","third_year"],
+      ["Siemens","siemens-second-year-fixture-drive","second_year"],
+      ["Siemens","siemens-third-year-fixture-drive","third_year"],
+      ["TUF","tuf-fixture-drive","third_year"]
+    ];
+    const historicalDeadline=new Date("2026-10-01T10:00:00.000Z");
+    await Drive.insertMany(detailed.map(([companyName,driveId,period],index)=>({
+      collegeId,batch,companyId:companyByName.get(companyName)._id,companyName,driveId,
+      sourceCatalog:"pict_2028",recordKind:"internship_drive",driveType:"internship",
+      title:`${companyName} Internship Fixture`,eligibleBranchesText:"All Branches",
+      sourceEligibility:{
+        academicCriteria:[{metric:"cgpa",operator:">=",value:7.0,sourceText:"CGPA: 7 and above"}],
+        backlogRule:{type:"no_active_backlogs",sourceText:"No active backlogs"}
+      },
+      sourceStipend:{amount:25000,currency:"INR",period:"month",sourceText:"INR 25,000 per month"},
+      sourceDuration:"8 weeks",sourcePpoMention:null,
+      applicationState:"deadline_passed",sourceAcademicPeriod:period,
+      academicPeriodBasis:"Isolated test fixture source classification",
+      dateAnnounced:new Date("2026-08-01T10:00:00.000Z"),
+      registrationDeadline:historicalDeadline,status:"closed",
+      sourceEvidence:[{lineStart:index+1,lineEnd:index+3,date:new Date("2026-08-01T10:00:00.000Z"),messageKind:"internship_notice"}],
+      reviewStatus:"pending_review",verificationStatus:"unverified",published:false
+    })));
+    const selectionOnly=[
+      ["Barclays","barclays-selection-only-fixture-1"],
+      ["BNY","bny-selection-only-fixture"],
+      ["Mastercard","mastercard-selection-only-fixture"],
+      ["BMC Helix","bmc-selection-only-fixture"]
+    ];
+    await Drive.insertMany(selectionOnly.map(([companyName,driveId])=>({
+      collegeId,batch,companyId:companyByName.get(companyName)._id,companyName,driveId,
+      sourceCatalog:"pict_2028",recordKind:"selection_only",driveType:"internship",
+      status:"not_known",applicationState:"not_stated",published:false,
+      reviewStatus:"pending_review",verificationStatus:"unverified"
+    })));
+
+    const selectionGroups=[
+      ["Barclays",31],["Mastercard",26],["Siemens",19],
+      ["General Mills",7],["BNY",5],["BMC Helix",2],["Bloomberg",2]
+    ];
+    const selectionRows=[];
+    let sequence=0;
+    for(const [company,count] of selectionGroups){
+      for(let index=0;index<count;index++){
+        sequence++;
+        selectionRows.push({
+          collegeId,batch,recordId:`release-selection-${sequence}`,
+          studentNameSnapshot:`Synthetic Student ${sequence}`,
+          company,driveId:detailed.find(row=>row[0]===company)?.[1]||selectionOnly.find(row=>row[0]===company)?.[1]||"selection-only-fixture",
+          selectionType:"internship",selectionStatus:"selected_announced",
+          sourceMatchStatus:"matched_in_original_chat_export",
+          branchAttributionStatus:"pending_official_student_master_match",
+          visibility:"campus",publicationApprovalStatus:"pending"
+        });
+      }
+    }
+    selectionRows.push({
+      collegeId,batch,recordId:"release-selection-withheld",
+      studentNameSnapshot:"Synthetic Withheld Student",
+      company:"TUF",driveId:"tuf-fixture-drive",selectionType:"internship",
+      selectionStatus:"selected_announced",sourceMatchStatus:"matched_in_original_chat_export",
+      branchAttributionStatus:"pending_official_student_master_match",
+      visibility:"private",publicationApprovalStatus:"rejected"
+    });
+    await SelectionRecord.insertMany(selectionRows);
+    assert.equal(selectionRows.length,93);
+
+    server=app.listen(0);
+    const base=`http://127.0.0.1:${server.address().port}/api`;
+    let result=await request(base,"/admin/source-publication/preview",token);
+    assert.equal(result.response.status,200,JSON.stringify(result.payload));
+    assert.equal(result.payload.ready,true,JSON.stringify(result.payload.checks));
+    assert.equal(result.payload.checks.companyAndOrganizerProfiles,11);
+    assert.equal(result.payload.checks.companiesWithDetailedInternshipNotices,7);
+    assert.equal(result.payload.checks.detailedInternshipDrives,8);
+    assert.equal(result.payload.checks.sourceSelectionRecords,93);
+    assert.equal(result.payload.checks.pendingCampusSelections,92);
+    assert.equal(result.payload.checks.withheldPrivateOrRejectedSelections,1);
+    assert.equal(result.payload.checks.selectionOnlyCohortsKeptOutOfJobDirectory,4);
+    assert.ok(result.payload.previewToken);
+
+    result=await request(base,"/admin/source-publication/confirm",token,"POST",{previewToken:result.payload.previewToken});
+    assert.equal(result.response.status,200,JSON.stringify(result.payload));
+    assert.equal(result.payload.companyAndOrganizerProfilesPublished,11);
+    assert.equal(result.payload.detailedInternshipDrivesPublished,8);
+    assert.equal(result.payload.selectionOnlyCohortsPublished,0);
+    assert.equal(result.payload.studentSelectionRecordsModified,0);
+    assert.equal(result.payload.studentNamesPublished,0);
+
+    const publishedCompanies=await Company.find({collegeId,sourceCatalog:"pict_2028",visibility:"public",publicationApprovalStatus:"approved"});
+    const publishedDrives=await Drive.find({collegeId,sourceCatalog:"pict_2028",recordKind:"internship_drive",published:true});
+    const selectionOnlyDrives=await Drive.find({collegeId,sourceCatalog:"pict_2028",recordKind:"selection_only",published:true});
+    assert.equal(publishedCompanies.length,11);
+    assert.equal(publishedDrives.length,8);
+    assert.equal(selectionOnlyDrives.length,0);
+    assert.equal(await SelectionRecord.countDocuments({collegeId,batch}),93);
+    assert.equal(await SelectionRecord.countDocuments({collegeId,batch,visibility:"campus",publicationApprovalStatus:"pending"}),92);
+
+    result=await request(base,"/public/overview",null);
+    assert.equal(result.response.status,200);
+    assert.equal(result.payload.driveCount,8);
+    assert.equal(result.payload.companyCount,7);
+    assert.equal(result.payload.secondYearDrives,1);
+    assert.equal(result.payload.thirdYearInternshipDrives,7);
+
+    result=await request(base,"/public/companies?limit=20&sort=name",null);
+    assert.equal(result.response.status,200);
+    assert.equal(result.payload.total,11);
+    assert.equal(result.payload.summary.internshipDrives,8);
+    assert.equal(result.payload.summary.selectionOnlyCompanies,3);
+    assert.equal(result.payload.summary.competitionOrganizers,1);
+    assert.equal(result.payload.data.some(row=>row.name==="Dell Technologies"&&row.selectionSummary.classification==="competition_organizer"),true);
+
+    result=await request(base,"/public/selection-summary",null);
+    assert.equal(result.response.status,200);
+    assert.equal(result.payload.sourceReportedSelectionRecords,92);
+    assert.equal(result.payload.rosterMatchedRecords,0);
+    assert.equal(result.payload.cohorts.length,5);
+    assert.equal(result.payload.suppressedCohortCount,2);
+    assert.equal(result.payload.suppressedRecordCount,4);
+    const publicSelectionJson=JSON.stringify(result.payload);
+    assert.equal(publicSelectionJson.includes("Synthetic Student"),false);
+    assert.equal(publicSelectionJson.includes("studentNameSnapshot"),false);
+    assert.equal(publicSelectionJson.includes("rollNumber"),false);
+
+    result=await request(base,"/public/companies/bmc-helix",null);
+    assert.equal(result.response.status,200);
+    assert.equal(result.payload.data.cohortType,"selection_only_cohort");
+    assert.equal(result.payload.data.selectionSummary.suppressed,true);
+    assert.equal(result.payload.data.drives.length,0);
+
+    result=await request(base,"/public/companies/dell-technologies",null);
+    assert.equal(result.response.status,200);
+    assert.equal(result.payload.data.cohortType,"competition_organizer");
+    assert.equal(result.payload.data.drives.length,0);
+
+    result=await request(base,"/public/drives/siemens-third-year-fixture-drive",null);
+    assert.equal(result.response.status,200);
+    assert.equal(result.payload.data.status,"closed");
+    assert.equal(result.payload.data.sourceStipend.sourceText,"INR 25,000 per month");
+    assert.equal(result.payload.data.driveDate,null);
+
+    const audit=await AuditLog.find({collegeId,action:{$in:["public_catalog_release","public_drive_release"]}});
+    assert.equal(audit.length,2);
+  }finally{
+    if(server)await new Promise(resolve=>server.close(resolve));
+    if(mongoose.connection.readyState===1){
+      await Promise.all([AuditLog,FeedbackSubmission,StudentStageEvent,SelectionRecord,OfferRecord,PlacementUpdate,Drive,Company,StudentRoster,User,BatchCoverage].map(Model=>Model.deleteMany({collegeId})));
+      await mongoose.disconnect();
+    }
+    if(priorSecret===undefined)delete process.env.JWT_SECRET;else process.env.JWT_SECRET=priorSecret;
+    if(priorCollege===undefined)delete process.env.COLLEGE_ID;else process.env.COLLEGE_ID=priorCollege;
+  }
+});

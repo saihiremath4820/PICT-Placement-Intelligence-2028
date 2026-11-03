@@ -4,14 +4,14 @@ import { ArrowRight, Bell, Building2, Menu, Search, CalendarDays } from "lucide-
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import api from "../services/api";
 
-const nav=[["Overview","/"],["Companies","/companies"],["Offers","/selections"],["Branches","/branches"],["Pay","/pay"],["Eligibility","/eligibility"],["Timeline","/timeline"],["Updates","/updates"],["Recap","/recap"],["About","/about"]];
+const nav=[["Overview","/"],["Companies","/companies"],["Selections","/selections"],["Branches","/branches"],["Pay","/pay"],["Eligibility","/eligibility"],["Timeline","/timeline"],["Updates","/updates"],["Recap","/recap"],["About","/about"]];
 const titles={"/selections":"Offers & selections","/branches":"Branch insights","/pay":"Pay & compensation","/eligibility":"Eligibility insights","/timeline":"Recruitment timeline","/updates":"Placement updates","/recap":"Season recap","/about":"About this portal"};
 function Intro({title,eyebrow="PICT 2028 · PLACEMENT INTELLIGENCE",text}){return <section className="page-heading"><div><p className="eyebrow">{eyebrow}</p><h1>{title}</h1><p className="muted">{text}</p></div><span className="batch-pill">PICT · 2028</span></section>}
 function Empty({children="No verified PICT 2028 data published yet."}){return <div className="empty-state"><Building2 size={25}/><b>{children}</b><span>Figures will appear when verified PICT records are published.</span></div>}
 export function PublicLayout({user,children}){
   const [open,setOpen]=useState(false),[search,setSearch]=useState(""),[updatesOpen,setUpdatesOpen]=useState(false),[latestUpdates,setLatestUpdates]=useState([]);
   const location=useLocation(),noticeRef=useRef(null);const isAdmin=user&&["admin","tpo"].includes(user.role);const demoMode=import.meta.env.VITE_DEMO_MODE==="true";
-  const userLinks=[...nav,["Selected students",user?"/selected-students":"/login"]];
+  const userLinks=nav;
   useEffect(()=>{api.get("/public/updates",{params:{limit:5}}).then(r=>setLatestUpdates(r.data.data||[])).catch(()=>setLatestUpdates([]))},[]);
   useEffect(()=>{if(window.matchMedia("(max-width: 600px)").matches)setOpen(false)},[location.pathname]);
   useEffect(()=>{function onKey(event){if(event.key==="Escape"){setUpdatesOpen(false);setOpen(false)}}function onPointer(event){if(!noticeRef.current?.contains(event.target))setUpdatesOpen(false)}document.addEventListener("keydown",onKey);document.addEventListener("pointerdown",onPointer);return()=>{document.removeEventListener("keydown",onKey);document.removeEventListener("pointerdown",onPointer)}},[]);

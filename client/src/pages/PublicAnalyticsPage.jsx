@@ -14,7 +14,7 @@ function Chart({title,data,bars,summary}){return <figure className="panel data-c
 export default function PublicAnalyticsPage({path}){
   const [data,setData]=useState(null),[tab,setTab]=useState("month"),[playing,setPlaying]=useState(false),[slide,setSlide]=useState(0);
   const [f,setF]=useState({branch:"",compareBranch:"",range:"full",company:"",type:"",year:"",month:"",from:"",to:"",page:"1",academicPeriod:""});
-  const endpoint=path==="/selections"?"analytics/selections":path==="/branches"?"analytics/branches":path==="/pay"?"analytics/pay":path==="/eligibility"?"analytics/eligibility":path.slice(1);
+  const endpoint=path==="/selections"?"analytics/selections":path==="/branches"?"analytics/branches":path==="/pay"?"analytics/pay":path==="/eligibility"?"analytics/eligibility":path==="/about"?"methodology":path.slice(1);
   const params=useMemo(()=>{
     const selected=path==="/branches"?{branch:f.branch&&f.branch!=="ALL"?f.branch:"",academicPeriod:f.academicPeriod}:path==="/pay"||path==="/eligibility"?{company:f.company,type:f.type,year:f.year,branch:f.branch&&f.branch!=="ALL"?f.branch:"",academicPeriod:f.academicPeriod}:path==="/timeline"?{year:f.year,type:f.type,month:f.month,page:f.page,academicPeriod:f.academicPeriod}:path==="/updates"?{company:f.company,type:f.type,from:f.from,to:f.to,page:f.page}:{};
     return Object.fromEntries(Object.entries(selected).filter(([,v])=>v));

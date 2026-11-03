@@ -54,7 +54,17 @@ export default function App() {
       <Route path="/companies/:slug" element={<PublicLayout user={user}><CompanyProfile user={user}/></PublicLayout>}/>
       <Route path="/drives/:driveId" element={<PublicLayout user={user}><DriveDetail/></PublicLayout>}/>
       <Route path="/selections" element={<PublicLayout user={user}><PublicSelections/></PublicLayout>}/>
-      {["/branches","/pay","/eligibility","/timeline","/updates","/recap","/about"].map(path=><Route key={path} path={path} element={<PublicLayout user={user}><PublicAnalyticsPage path={path}/></PublicLayout}/>)}
+      {["/branches", "/pay", "/eligibility", "/timeline", "/updates", "/recap", "/about"].map(path => (
+        <Route
+          key={path}
+          path={path}
+          element={
+            <PublicLayout user={user}>
+              <PublicAnalyticsPage path={path} />
+            </PublicLayout>
+          }
+        />
+      ))}
       <Route path="/" element={<PublicLayout user={user} onLogout={logout}><PublicHome/></PublicLayout>}/>
       <Route path="*" element={<Navigate to="/" replace/>}/>
     </Routes>

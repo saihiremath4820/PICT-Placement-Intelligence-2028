@@ -68,7 +68,7 @@ function PictPublicRelease(){
     setBusy(true);setError("");setMessage("");
     try{
       const response=await api.post("/admin/source-publication/confirm",{previewToken:preview.previewToken});
-      setMessage(response.data.message+" "+response.data.companiesPublished+" companies and "+response.data.detailedInternshipDrivesPublished+" internship notices published; "+response.data.studentSelectionRecordsModified+" student records changed.");
+      setMessage(response.data.message+" "+response.data.companyAndOrganizerProfilesPublished+" company/organiser profiles and "+response.data.detailedInternshipDrivesPublished+" internship notices published; "+response.data.studentSelectionRecordsModified+" student records changed.");
       setPreview(null);setConfirmed(false);
     }catch(e){setError(e.response?.data?.message||"Public release failed. Refresh the preview and review the current data.");}
     finally{setBusy(false);}
@@ -94,7 +94,7 @@ function PictPublicRelease(){
     {preview&&<>
       <div className="metric-grid insight-metrics">
         {[
-          ["Companies to publish",checks.linkedCompanies],
+          ["Company/organiser profiles to publish",checks.companyAndOrganizerProfiles],
           ["Historical internship notices",checks.detailedInternshipDrives],
           ["Selection-only cohorts excluded",checks.selectionOnlyCohortsKeptOutOfJobDirectory],
           ["Source-reported selections",checks.sourceSelectionRecords],
@@ -103,7 +103,7 @@ function PictPublicRelease(){
         ].map(([label,value])=><article className="metric-card" key={label}><span>{label}</span><strong>{value??"—"}</strong></article>)}
       </div>
       <h3>Company profiles</h3>
-      <div className="method-list">{(preview.companies||[]).map(company=><article className="insight-row" key={company.name}><b>{company.name}</b><p className="muted">Identity: {company.identityVerificationStatus||"pending"}</p></article>)}</div>
+      <div className="method-list">{(preview.companies||[]).map(company=><article className="insight-row" key={company.name}><b>{company.name}</b><p className="muted">{(company.organizationType||"employer").replaceAll("_"," ")} · Identity: {company.identityVerificationStatus||"pending"}</p></article>)}</div>
       <h3>Internship notices</h3>
       <div className="method-list">{(preview.drives||[]).map(drive=><article className="insight-row" key={drive.driveId}>
         <b>{drive.companyName} · {drive.title}</b>

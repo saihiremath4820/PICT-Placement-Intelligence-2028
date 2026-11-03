@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 
-const sections = ["overview", "companies", "drives", "selections", "roster", "imports", "updates", "review", "progress", "offers", "audit"];
-const headings = { overview: "Placement operations", companies: "Companies", drives: "Drives", selections: "Internship selection review", roster: "Official roster and branch coverage", imports: "Preview an import", updates: "Placement updates", review: "Feedback and correction review", progress: "Candidate progress", offers: "Later-stage offers", audit: "Audit history" };
+const sections = ["overview", "companies", "drives", "selections", "roster", "imports", "source-import", "updates", "review", "progress", "offers", "audit"];
+const headings = { overview: "Placement operations", companies: "Companies", drives: "Drives", selections: "Internship selection review", roster: "Official roster and branch coverage", imports: "Preview an import", "source-import": "PICT source catalog and provenance", updates: "Placement updates", review: "Feedback and correction review", progress: "Candidate progress", offers: "Later-stage offers", audit: "Audit history" };
 
 async function mockAdmin(page) {
   await page.route("http://localhost:5000/api/**", async route => {
@@ -54,4 +54,69 @@ test.describe("admin workspace route and navigation audit", () => {
     await expect(page.getByText("Not specified")).toBeVisible();
     await expect(page.getByRole("button", { name: "Withhold" })).toBeVisible();
   });
+});
+
+
+test("PICT public archive release requires preview and explicit admin confirmation", async ({ page }) => {
+  let confirmedBody;
+  await mockAdmin(page);
+  await page.route("http://localhost:5000/api/admin/source-publication/preview", async route => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        ready: true,
+        previewToken: "synthetic-release-preview-token",
+        checks: {
+          companyAndOrganizerProfiles: 11,
+          detailedInternshipDrives: 8,
+          selectionOnlyCohortsKeptOutOfJobDirectory: 4,
+          sourceSelectionRecords: 93,
+          pendingCampusSelections: 92,
+          withheldPrivateOrRejectedSelections: 1,
+          companiesWithDetailedInternshipNotices: 7,
+          sourceEvidencePresent: true,
+          allApplicationDeadlinesPassed: true,
+          allDrivesAlreadyClosed: true,
+          driveRecordsPendingPublicReview: true,
+          companyProfilesPendingPublicReview: true
+        },
+        companies: [
+          { name: "Siemens", organizationType: "employer", identityVerificationStatus: "name_as_stated_in_source_pending_official_verification" },
+          { name: "Dell Technologies", organizationType: "competition_organizer", identityVerificationStatus: "name_as_stated_in_source_pending_official_verification" }
+        ],
+        drives: [
+          { driveId: "synthetic-drive-1", companyName: "Siemens", title: "Synthetic historical internship", academicPeriod: "third_year", academicPeriodBasis: "Synthetic test fixture", registrationDeadline: "2026-09-10T00:00:00.000Z", branchesAsStated: "All Branches", sourceEvidenceCount: 2, stipendSourceText: "INR 25,000 per month" }
+        ]
+      })
+    });
+  });
+  await page.route("http://localhost:5000/api/admin/source-publication/confirm", async route => {
+    confirmedBody = route.request().postDataJSON();
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        message: "Synthetic public archive release completed",
+        companyAndOrganizerProfilesPublished: 11,
+        detailedInternshipDrivesPublished: 8,
+        selectionOnlyCohortsPublished: 0,
+        studentSelectionRecordsModified: 0,
+        studentNamesPublished: 0
+      })
+    });
+  });
+
+  await page.goto("/admin/source-import");
+  await expect(page.getByRole("heading", { name: "Publish the PICT 2028 public internship archive" })).toBeVisible();
+  await page.getByRole("button", { name: "Preview public release" }).click();
+  await expect(page.getByText("Siemens", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("Synthetic historical internship")).toBeVisible();
+  const publishButton = page.getByRole("button", { name: "Publish public PICT 2028 archive" });
+  await expect(publishButton).toBeDisabled();
+  await page.getByLabel(/I reviewed this list and authorize publishing/).check();
+  await expect(publishButton).toBeEnabled();
+  await publishButton.click();
+  await expect(page.getByText(/Synthetic public archive release completed/)).toBeVisible();
+  expect(confirmedBody).toEqual({ previewToken: "synthetic-release-preview-token" });
 });

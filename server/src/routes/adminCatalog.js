@@ -1,4 +1,5 @@
 const express = require("express");
+const mongoose = require("mongoose");
 const rateLimit = require("express-rate-limit");
 const { requireAuth, requireRoles } = require("../middleware/auth");
 const Company = require("../models/Company");
@@ -46,6 +47,98 @@ async function linkSelection(req, offer) {
   return offer;
 }
 
+async function pictPublicReleaseSnapshot(collegeId) {
+  if (collegeId !== "PICT") throw Object.assign(new Error("This public archive release is restricted to the PICT tenant"), { status: 403 });
+  const drives = await Drive.find({
+    collegeId, batch: "2028", sourceCatalog: "pict_2028",
+    recordKind: "internship_drive", archived: { $ne: true }
+  }).sort({ companyName: 1, driveId: 1 }).lean();
+  const companyIds = [...new Map(drives.filter(d => d.companyId).map(d => [String(d.companyId), d.companyId])).values()];
+  const companies = await Company.find({
+    collegeId, _id: { $in: companyIds }, sourceCatalog: "pict_2028", archived: { $ne: true }
+  }).sort({ name: 1 }).lean();
+  const [totalSelections, pendingCampusSelections, withheldSelections, selectionOnlyCohorts] = await Promise.all([
+    SelectionRecord.countDocuments({ collegeId, batch: "2028", sourceMatchStatus: "source_extracted" }),
+    SelectionRecord.countDocuments({ collegeId, batch: "2028", sourceMatchStatus: "source_extracted", visibility: "campus", publicationApprovalStatus: "pending" }),
+    SelectionRecord.countDocuments({ collegeId, batch: "2028", sourceMatchStatus: "source_extracted", $or: [{ visibility: "private" }, { publicationApprovalStatus: "rejected" }] }),
+    Drive.countDocuments({ collegeId, batch: "2028", sourceCatalog: "pict_2028", recordKind: "selection_only", archived: { $ne: true } })
+  ]);
+  const names = [...new Set(drives.map(d => d.companyName))].sort();
+  const allHaveEvidence = drives.every(d => Array.isArray(d.sourceEvidence) && d.sourceEvidence.length > 0);
+  const allDeadlinesPassed = drives.every(d => d.registrationDeadline && new Date(d.registrationDeadline).valueOf() < Date.now());
+  const allClosed = drives.every(d => d.status === "closed" && d.applicationState === "deadline_passed");
+  const allPending = drives.every(d => d.published === false && d.reviewStatus === "pending_review" && d.verificationStatus === "unverified");
+  const allCompaniesPending = companies.every(co => co.visibility === "campus" && co.publicationApprovalStatus === "pending" && co.reviewStatus === "pending_review");
+  const manifest = {
+    collegeId, batch: "2028",
+    companyIds: companies.map(co => String(co._id)).sort(),
+    companyNames: companies.map(co => co.name).sort(),
+    drives: drives.map(d => ({
+      id: String(d._id), driveId: d.driveId, companyName: d.companyName,
+      sourcePayloadHash: d.sourcePayloadHash || "", published: d.published,
+      reviewStatus: d.reviewStatus, verificationStatus: d.verificationStatus,
+      registrationDeadline: d.registrationDeadline || null,
+      evidenceCount: Array.isArray(d.sourceEvidence) ? d.sourceEvidence.length : 0
+    })),
+    totalSelections, pendingCampusSelections, withheldSelections, selectionOnlyCohorts
+  };
+  const ready = drives.length === 8 && companies.length === 7 && names.length === 7
+    && allHaveEvidence && allDeadlinesPassed && allClosed && allPending && allCompaniesPending
+    && totalSelections === 93 && pendingCampusSelections === 92 && withheldSelections === 1
+    && selectionOnlyCohorts === 4;
+  return {
+    manifest, drives, companies, ready,
+    checks: {
+      detailedInternshipDrives: drives.length, linkedCompanies: companies.length,
+      distinctCompanyNames: names.length, sourceEvidencePresent: allHaveEvidence,
+      allApplicationDeadlinesPassed: allDeadlinesPassed, allDrivesAlreadyClosed: allClosed,
+      driveRecordsPendingPublicReview: allPending, companyProfilesPendingPublicReview: allCompaniesPending,
+      sourceSelectionRecords: totalSelections, pendingCampusSelections: pendingCampusSelections,
+      withheldPrivateOrRejectedSelections: withheldSelections,
+      selectionOnlyCohortsKeptOutOfJobDirectory: selectionOnlyCohorts
+    }
+  };
+}
+
+function publicReleaseDrivePatch(drive) {
+  const eligibility = drive.sourceEligibility || {};
+  const criteria = Array.isArray(eligibility.academicCriteria) ? eligibility.academicCriteria : [];
+  const value = metric => {
+    const item = criteria.find(row => row.metric === metric);
+    return item && Number.isFinite(Number(item.value)) ? Number(item.value) : null;
+  };
+  const stipendSource = drive.sourceStipend || {};
+  const stipendPeriod = stipendSource.period === "month" ? "monthly"
+    : stipendSource.period === "week" ? "weekly"
+    : stipendSource.period === "one_time" ? "one_time" : "not_stated";
+  const notes = String(drive.notes || "");
+  const restrictions = [];
+  if (notes.includes("Students who have secured an on-campus internship are not eligible.")) restrictions.push("Students who have secured an on-campus internship are not eligible.");
+  if (notes.includes("Selected students cannot appear for further internship drives.")) restrictions.push("Selected students cannot appear for further internship drives.");
+  const otherCriteria = [
+    ...criteria.filter(row => row.metric === "codeforces_rating").map(row => row.sourceText).filter(Boolean),
+    eligibility.companyCriteriaText || ""
+  ].filter(Boolean).join(" ");
+  const evidenceLines = (drive.sourceEvidence || []).map(row => row.lineStart + "-" + row.lineEnd).join(", ");
+  return {
+    published: true, reviewStatus: "reviewed", verificationStatus: "source_checked",
+    status: "closed", applicationState: "deadline_passed",
+    allBranchesEligible: /^All\\s+(Branches|UG)$/i.test(String(drive.eligibleBranchesText || "").trim()),
+    minimumCgpa: value("cgpa"), tenthPercentage: value("10th_percentage"),
+    twelfthPercentage: value("12th_percentage") ?? value("12th_or_diploma_percentage"),
+    backlogRule: eligibility.backlogRule?.sourceText || "",
+    duration: typeof drive.sourceDuration === "string" ? drive.sourceDuration : "",
+    stipend: Number.isFinite(Number(stipendSource.amount)) ? Number(stipendSource.amount) : null,
+    stipendPeriod, compensationCurrency: stipendSource.currency || "INR",
+    ppoOffered: typeof drive.sourcePpoMention === "string" && drive.sourcePpoMention.trim() ? drive.sourcePpoMention : "not_stated",
+    otherEligibilityRules: otherCriteria,
+    furtherDriveRestriction: restrictions.join(" "),
+    restrictionScope: restrictions.length ? drive.companyName + " notice only; not a batch-wide rule." : "",
+    eligibilitySource: "Source-cited student-shared notice; official TPO confirmation may still be pending.",
+    sourceReference: evidenceLines ? "Supplied PICT 2028 placement chat; source message lines " + evidenceLines + "." : "Supplied PICT 2028 placement source; line evidence not available."
+  };
+}
+
 router.get("/companies", async (req,res,next)=>{ try { const q={collegeId:req.user.collegeId}; if(req.query.archived!=="true")q.archived={$ne:true}; const data=await Company.find(q).sort({name:1}).limit(500).lean();res.json({data}); }catch(e){next(e);} });
 
 // Source-derived PICT catalog and provenance workflows are isolated from the
@@ -84,5 +177,57 @@ await writeAudit({req,action:"import_confirm",entityType:kind,entityId:`batch-${
 router.get("/audit",async(req,res,next)=>{try{const page=Math.max(1,parseInt(req.query.page,10)||1),limit=Math.min(100,Math.max(1,parseInt(req.query.limit,10)||50));const [data,total]=await Promise.all([AuditLog.find({collegeId:req.user.collegeId}).sort({createdAt:-1}).skip((page-1)*limit).limit(limit).populate("actorId","fullName role").lean(),AuditLog.countDocuments({collegeId:req.user.collegeId})]);res.json({data,total,page,limit,totalPages:Math.ceil(total/limit)});}catch(e){next(e);}});
 router.get("/coverage",async(req,res,next)=>{try{const data=await BatchCoverage.findOne({collegeId:req.user.collegeId,batch:"2028"}).lean();res.json({data:data||{batch:"2028",outcomesComplete:false,sourceDescription:""}});}catch(e){next(e);}});
 router.put("/coverage",async(req,res,next)=>{try{if(typeof req.body?.outcomesComplete!=="boolean")return res.status(400).json({message:"outcomesComplete must be true or false"});const data=await BatchCoverage.findOneAndUpdate({collegeId:req.user.collegeId,batch:"2028"},{outcomesComplete:req.body.outcomesComplete,sourceDescription:String(req.body.sourceDescription||"").slice(0,1000),updatedBy:req.user._id},{returnDocument:"after",upsert:true,runValidators:true});await writeAudit({req,action:"coverage_update",entityType:"BatchCoverage",entityId:data._id,summary:`Set outcome data completeness to ${data.outcomesComplete}`});res.json({data});}catch(e){next(e);}});
+
+router.get("/source-publication/preview", async (req,res,next)=>{try{
+  const snapshot=await pictPublicReleaseSnapshot(req.user.collegeId);
+  const previewToken=snapshot.ready?signPreview(process.env.JWT_SECRET,req.user.collegeId,"pict_public_release",snapshot.manifest,Date.now()+10*60*1000):null;
+  res.json({
+    ready:snapshot.ready, checks:snapshot.checks,
+    companies:snapshot.companies.map(co=>({name:co.name,identityVerificationStatus:co.identityVerificationStatus})),
+    drives:snapshot.drives.map(d=>({
+      driveId:d.driveId,companyName:d.companyName,title:d.title,academicPeriod:d.sourceAcademicPeriod,
+      academicPeriodBasis:d.academicPeriodBasis,driveDate:d.driveDate||null,noticeDate:d.dateAnnounced||d.announcedAt||null,
+      registrationDeadline:d.registrationDeadline,applicationState:d.applicationState,status:d.status,
+      branchesAsStated:d.eligibleBranchesText,sourceEvidenceCount:d.sourceEvidence?.length||0,
+      stipendSourceText:d.sourceStipend?.sourceText||"Not disclosed"
+    })),
+    studentDataPolicy:"No individual student names, roll numbers or branches are exposed by this public release. The 92 pending source records are used only for anonymous company-level counts with small groups suppressed. The one private/rejected selection stays excluded.",
+    cohortPolicy:"Four selection-only cohorts are not published as internship opportunities.",
+    publicationPolicy:"Only eight detailed historical internship notices and their seven linked company profiles will be made public. They remain labelled source-checked, not officially TPO-verified.",
+    previewToken
+  });
+}catch(e){next(e);}});
+
+router.post("/source-publication/confirm", async (req,res,next)=>{let session=null;try{
+  if(req.user.collegeId!=="PICT")return res.status(403).json({message:"This release is restricted to the PICT tenant"});
+  const snapshot=await pictPublicReleaseSnapshot(req.user.collegeId);
+  if(!snapshot.ready)return res.status(409).json({message:"The source catalog no longer matches the expected release manifest. Refresh the preview and review the differences."});
+  if(!verifyPreview(process.env.JWT_SECRET,req.body?.previewToken,req.user.collegeId,"pict_public_release",snapshot.manifest))return res.status(400).json({message:"Release preview expired or does not match the current catalog. Preview again."});
+  session=await mongoose.startSession();
+  let changedCompanies=0,changedDrives=0;
+  await session.withTransaction(async()=>{
+    const companyResult=await Company.updateMany(
+      {_id:{$in:snapshot.companies.map(co=>co._id)},collegeId:req.user.collegeId,sourceCatalog:"pict_2028",visibility:"campus",publicationApprovalStatus:"pending",reviewStatus:"pending_review"},
+      {$set:{visibility:"public",publicationApprovalStatus:"approved",reviewStatus:"reviewed"}},
+      {session}
+    );
+    if(companyResult.matchedCount!==7||companyResult.modifiedCount!==7)throw Object.assign(new Error("Company publication count changed; release rolled back"),{status:409});
+    changedCompanies=companyResult.modifiedCount;
+    for(const drive of snapshot.drives){
+      const result=await Drive.updateOne(
+        {_id:drive._id,collegeId:req.user.collegeId,sourceCatalog:"pict_2028",recordKind:"internship_drive",published:false,reviewStatus:"pending_review",verificationStatus:"unverified",archived:{$ne:true}},
+        {$set:publicReleaseDrivePatch(drive)},
+        {session,runValidators:true}
+      );
+      if(result.matchedCount!==1||result.modifiedCount!==1)throw Object.assign(new Error("Drive " + drive.driveId + " changed during release; transaction rolled back"),{status:409});
+      changedDrives+=result.modifiedCount;
+    }
+    await AuditLog.create([
+      {collegeId:req.user.collegeId,dataOrigin:"production",actorId:req.user._id,actorLabel:req.user.fullName||"",action:"public_catalog_release",entityType:"Company",entityId:"pict-2028-source-cited-internship-catalog",summary:"Published seven company profiles linked to eight source-cited historical internship notices. Company identity verification remains separately labelled as pending.",changes:{publishedCompanies:snapshot.companies.map(co=>co.name),count:changedCompanies,identityVerificationStatus:"unchanged_pending_official_verification",selectionOnlyCompaniesUnchanged:["BMC Helix","BNY","Mastercard"],competitionOrganizerUnchanged:["Dell Technologies"]}},
+      {collegeId:req.user.collegeId,dataOrigin:"production",actorId:req.user._id,actorLabel:req.user.fullName||"",action:"public_drive_release",entityType:"Drive",entityId:"pict-2028-historical-internship-notices",summary:"Published eight source-checked historical internship notices. All remain closed; four selection-only cohorts were not published as opportunity listings.",changes:{publishedDriveIds:snapshot.drives.map(d=>d.driveId),count:changedDrives,applicationState:"deadline_passed",status:"closed",driveDate:"left unchanged where not supplied",sourceEvidence:"preserved",studentSelectionRecords:"unchanged"}}
+    ],{session});
+  });
+  res.json({message:"Public PICT 2028 source-cited archive released",companiesPublished:changedCompanies,detailedInternshipDrivesPublished:changedDrives,selectionOnlyCohortsPublished:0,studentSelectionRecordsModified:0,studentNamesPublished:0});
+}catch(e){next(e);}finally{if(session)await session.endSession();}});
 
 module.exports = router;

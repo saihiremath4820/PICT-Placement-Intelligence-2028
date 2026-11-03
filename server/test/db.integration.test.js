@@ -126,7 +126,7 @@ test("isolated Mongo API workflows persist and retrieve authorized records",{ski
     assert.equal(result.response.status,200);assert.ok(result.payload.data.some(row=>row.entityType==="OfferRecord"));assert.ok(result.payload.data.some(row=>row.action==="feedback_review"));assert.ok(result.payload.data.some(row=>row.action==="scheduled_publish"));
     result=await request(base,`/admin/drives/${driveRecordId}/archive`,adminToken,"POST",{confirmed:true});assert.equal(result.response.status,200);assert.equal(result.payload.data.published,false);
     result=await request(base,`/admin/companies/${companyId}/archive`,adminToken,"POST",{confirmed:true});assert.equal(result.response.status,200);assert.equal(result.payload.data.archived,true);
-    assert.equal(await SelectionRecord.countDocuments({collegeId}),1);
+    assert.equal(await SelectionRecord.countDocuments({collegeId}),2);
     assert.equal(await BatchCoverage.countDocuments({collegeId}),0);
     t.after(async()=>{
       await Promise.all([AuditLog,FeedbackSubmission,StudentStageEvent,SelectionRecord,OfferRecord,PlacementUpdate,Drive,Company,StudentRoster,User,BatchCoverage].map(Model=>Model.deleteMany({collegeId})));

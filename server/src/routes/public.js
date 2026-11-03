@@ -48,7 +48,7 @@ router.get("/companies",async(req,res,next)=>{try{
   const cf={collegeId:collegeId(),archived:{$ne:true},visibility:"public",publicationApprovalStatus:"approved"};
   Object.assign(cf,dataOriginFilter());
   if(req.query.search)cf.name={$regex:escapeRegex(req.query.search),$options:"i"};
-  const selectionFilter={collegeId:collegeId(),...dataOriginFilter(),batch,sourceMatchStatus:"source_extracted",$or:[{visibility:"campus",publicationApprovalStatus:"pending"},{visibility:"public",publicationApprovalStatus:"approved"}]};
+  const selectionFilter={collegeId:collegeId(),...dataOriginFilter(),batch,sourceMatchStatus:"matched_in_original_chat_export",$or:[{visibility:"campus",publicationApprovalStatus:"pending"},{visibility:"public",publicationApprovalStatus:"approved"}]};
   const [companies,allDrives,publicOutcomeRows,selectionGroups]=await Promise.all([
     Company.find(cf).sort({name:1}).lean(),
     Drive.find(published).lean(),
@@ -102,7 +102,7 @@ router.get("/companies/:slug",async(req,res,next)=>{try{
   const companies=await Company.find({...dataOriginFilter(),collegeId:collegeId(),visibility:"public",publicationApprovalStatus:"approved",archived:{$ne:true}}).lean();
   const company=companies.find(row=>row.name.toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"")===slug||String(row._id)===slug);
   if(!company)return res.status(404).json({message:"Company not found"});
-  const selectionFilter={collegeId:collegeId(),...dataOriginFilter(),batch,company:company.name,sourceMatchStatus:"source_extracted",$or:[{visibility:"campus",publicationApprovalStatus:"pending"},{visibility:"public",publicationApprovalStatus:"approved"}]};
+  const selectionFilter={collegeId:collegeId(),...dataOriginFilter(),batch,company:company.name,sourceMatchStatus:"matched_in_original_chat_export",$or:[{visibility:"campus",publicationApprovalStatus:"pending"},{visibility:"public",publicationApprovalStatus:"approved"}]};
   const [drives,offers,sourceSelectionCount]=await Promise.all([
     Drive.find({...published,$or:[{companyId:company._id},{companyName:company.name}]}).sort({driveDate:-1,dateAnnounced:-1,createdAt:-1}).lean(),
     OfferRecord.aggregate([{$match:{...publicOffers,company:company.name}},{$group:{_id:{type:"$offerType",status:"$status"},count:{$sum:1}}}]),
@@ -152,7 +152,7 @@ res.json({data:drives,total,page,limit,totalPages:Math.ceil(total/limit),monthly
 }catch(e){next(e);}});
 
 router.get("/selection-summary",async(_req,res,next)=>{try{
-  const sourceFilter={collegeId:collegeId(),...dataOriginFilter(),batch,sourceMatchStatus:"source_extracted",$or:[{visibility:"campus",publicationApprovalStatus:"pending"},{visibility:"public",publicationApprovalStatus:"approved"}]};
+  const sourceFilter={collegeId:collegeId(),...dataOriginFilter(),batch,sourceMatchStatus:"matched_in_original_chat_export",$or:[{visibility:"campus",publicationApprovalStatus:"pending"},{visibility:"public",publicationApprovalStatus:"approved"}]};
   const [total,groups,rosterMatched,offers]=await Promise.all([
     SelectionRecord.countDocuments(sourceFilter),
     SelectionRecord.aggregate([{$match:sourceFilter},{$group:{_id:"$company",records:{$sum:1}}},{$sort:{records:-1}}]),

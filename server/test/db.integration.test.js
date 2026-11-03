@@ -58,6 +58,7 @@ test("isolated Mongo API workflows persist and retrieve authorized records",{ski
 
     result=await request(base,"/admin/companies",adminToken,"POST",{name:`Test Company ${suffix}`,website:"https://example.test",description:"Isolated fixture"});
     assert.equal(result.response.status,201);const companyId=result.payload.data._id;
+    await Company.findByIdAndUpdate(companyId,{$set:{visibility:"public",publicationApprovalStatus:"approved",reviewStatus:"reviewed"}});
     result=await request(base,`/admin/companies/${companyId}`,adminToken,"PATCH",{description:"Updated fixture"});
     assert.equal(result.response.status,200);assert.equal(result.payload.data.description,"Updated fixture");
 
@@ -66,6 +67,15 @@ test("isolated Mongo API workflows persist and retrieve authorized records",{ski
     assert.equal(result.response.status,201);const driveRecordId=result.payload.data._id;
     result=await request(base,`/admin/drives/${driveRecordId}`,adminToken,"PATCH",{companyId,driveId,title:"Updated internship",batch:"2028",driveType:"internship",published:true,minimumCgpa:7.5});
     assert.equal(result.response.status,200);assert.equal(result.payload.data.title,"Updated internship");
+    const privateSelectionName="Synthetic Private Selection Identity";
+    await SelectionRecord.create({
+      collegeId,batch:"2028",recordId:`public-summary-${suffix}`,
+      studentNameSnapshot:privateSelectionName,company:`Test Company ${suffix}`,driveId,
+      selectionType:"internship",selectionStatus:"selected_announced",
+      sourceMatchStatus:"matched_in_original_chat_export",
+      branchAttributionStatus:"pending_official_student_master_match",
+      visibility:"campus",publicationApprovalStatus:"pending"
+    });
 
     result=await request(base,"/admin/offers",adminToken,"POST",{recordId:`offer-${suffix}`,company:`Test Company ${suffix}`,driveId,offerType:"full_time",sourceType:"new_hire",status:"hired",amount:0,currency:"INR",amountUnit:"INR_LPA",compensationPeriod:"annual",compensationStatus:"confirmed"});
     assert.equal(result.response.status,201);assert.equal(String(result.payload.data.companyId),String(companyId));assert.equal(String(result.payload.data.driveRecordId),String(driveRecordId));
@@ -73,6 +83,13 @@ test("isolated Mongo API workflows persist and retrieve authorized records",{ski
     assert.equal(result.response.status,200);assert.equal(result.payload.data.status,"accepted");
     result=await request(base,`/admin/offers/${result.payload.data._id}/approval`,adminToken,"PATCH",{publicationApprovalStatus:"approved",visibility:"public"});
     assert.equal(result.response.status,200);
+    result=await request(base,"/public/selection-summary",null);
+    assert.equal(result.response.status,200);
+    assert.equal(result.payload.sourceReportedSelectionRecords,1);
+    assert.equal(result.payload.suppressedRecordCount,1);
+    assert.equal(result.payload.cohorts.length,0);
+    assert.equal(JSON.stringify(result.payload).includes(privateSelectionName),false);
+    assert.equal(JSON.stringify(result.payload).includes("studentNameSnapshot"),false);
     result=await request(base,"/public/companies?sort=name",null);
     assert.equal(result.response.status,200);assert.equal(result.payload.summary.fullTimeOfferRecords,1,JSON.stringify(result.payload));assert.equal(result.payload.summary.fullTimeCtc[0].median,0);assert.equal(result.payload.data[0].outcomes.fullTimeOffers,1);
 

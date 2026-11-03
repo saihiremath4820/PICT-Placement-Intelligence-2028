@@ -45,32 +45,84 @@ router.get("/overview",async(_req,res,next)=>{try{const [driveRows,companyNames,
 
 router.get("/companies",async(req,res,next)=>{try{
   const {page,limit}=pageParams(req.query);
-  const cf={collegeId:collegeId(),archived:{$ne:true}};
-  Object.assign(cf,dataOriginFilter());if(req.query.search)cf.name={$regex:escapeRegex(req.query.search),$options:"i"};
-  const [companies,allDrives,publicOutcomeRows]=await Promise.all([
+  const cf={collegeId:collegeId(),archived:{$ne:true},visibility:"public",publicationApprovalStatus:"approved"};
+  Object.assign(cf,dataOriginFilter());
+  if(req.query.search)cf.name={$regex:escapeRegex(req.query.search),$options:"i"};
+  const selectionFilter={collegeId:collegeId(),...dataOriginFilter(),batch,sourceMatchStatus:"source_extracted",$or:[{visibility:"campus",publicationApprovalStatus:"pending"},{visibility:"public",publicationApprovalStatus:"approved"}]};
+  const [companies,allDrives,publicOutcomeRows,selectionGroups]=await Promise.all([
     Company.find(cf).sort({name:1}).lean(),
     Drive.find(published).lean(),
-    OfferRecord.find(publicOffers).select("company driveId offerType studentRosterId amount rangeMin rangeMax currency compensationPeriod amountUnit compensationStatus sourceType status").lean()
+    OfferRecord.find(publicOffers).select("company driveId offerType studentRosterId amount rangeMin rangeMax currency compensationPeriod amountUnit compensationStatus sourceType status").lean(),
+    SelectionRecord.aggregate([{$match:selectionFilter},{$group:{_id:"$company",count:{$sum:1}}}])
   ]);
-  const period=requestedPeriod(req.query),ds=filterAcademicPeriod(allDrives,period);const roles=[...new Set(allDrives.map(d=>d.driveType))].sort(),years=[...new Set(allDrives.flatMap(d=>[d.recruitmentYear,d.studentSeason]).filter(Boolean))].sort(),branches=[...new Set(allDrives.flatMap(d=>d.eligibleBranches||[]))].sort();
-  let rows=companies.map(c=>{
-    const d=ds.filter(x=>String(x.companyId)===String(c._id)||x.companyName.toLowerCase()===c.name.toLowerCase()).filter(x=>(!req.query.role||x.driveType===String(req.query.role))&&(!req.query.year||x.recruitmentYear===String(req.query.year)||x.studentSeason===String(req.query.year))&&(!req.query.branch||x.allBranchesEligible||(x.eligibleBranches||[]).includes(String(req.query.branch))));
-    const matchingOutcomes=publicOutcomeRows.filter(o=>o.company===c.name&&d.some(drive=>drive.driveId===o.driveId));
-    const outcomeCompensation=compensationAnalytics(matchingOutcomes,d);
-    const outcomes={fullTimeOffers:matchingOutcomes.filter(o=>o.offerType==="full_time").length,ppoOffers:matchingOutcomes.filter(o=>o.offerType==="ppo").length,uniqueRosterMatchedStudents:new Set(matchingOutcomes.map(o=>o.studentRosterId&&String(o.studentRosterId)).filter(Boolean)).size,fullTimeCtc:outcomeCompensation.byOfferType.full_time,ppoCtc:outcomeCompensation.byOfferType.ppo};
-    return {...c,drives:d.map(withAcademicPeriod),driveCount:d.length,internshipCount:d.filter(x=>String(x.driveType).startsWith("internship")).length,fullTimeCount:d.filter(x=>x.driveType==="full_time").length,outcomes,latestActivity:d.map(x=>x.dateAnnounced||x.announcedAt||x.driveDate||x.updatedAt).filter(Boolean).sort((a,b)=>new Date(b)-new Date(a))[0]||null};
-  }).filter(c=>c.driveCount>0);
+  const selectionCounts=new Map(selectionGroups.map(row=>[row._id,row.count]));
+  const period=requestedPeriod(req.query),ds=filterAcademicPeriod(allDrives,period);
+  const roles=[...new Set(allDrives.map(d=>d.driveType))].sort();
+  const years=[...new Set(allDrives.flatMap(d=>[d.recruitmentYear,d.studentSeason]).filter(Boolean))].sort();
+  const branches=[...new Set(allDrives.flatMap(d=>d.eligibleBranches||[]))].sort();
+  let rows=companies.map(company=>{
+    const drives=ds.filter(d=>String(d.companyId)===String(company._id)||d.companyName.toLowerCase()===company.name.toLowerCase())
+      .filter(d=>(!req.query.role||d.driveType===String(req.query.role))&&(!req.query.year||d.recruitmentYear===String(req.query.year)||d.studentSeason===String(req.query.year))&&(!req.query.branch||d.allBranchesEligible||(d.eligibleBranches||[]).includes(String(req.query.branch))));
+    const matchingOutcomes=publicOutcomeRows.filter(o=>o.company===company.name&&drives.some(d=>d.driveId===o.driveId));
+    const compensation=compensationAnalytics(matchingOutcomes,drives);
+    const sourceCount=selectionCounts.get(company.name)||0;
+    const selectionSummary={displayedCount:sourceCount>=5?sourceCount:null,suppressed:sourceCount>0&&sourceCount<5,classification:drives.length?"detailed_internship_notices":company.organizationType==="competition_organizer"?"competition_organizer":sourceCount>0?"selection_only_cohort":"source_listed_company"};
+    const outcomes={
+      fullTimeOffers:matchingOutcomes.filter(o=>o.offerType==="full_time").length,
+      ppoOffers:matchingOutcomes.filter(o=>o.offerType==="ppo").length,
+      uniqueRosterMatchedStudents:new Set(matchingOutcomes.map(o=>o.studentRosterId&&String(o.studentRosterId)).filter(Boolean)).size,
+      fullTimeCtc:compensation.byOfferType.full_time,ppoCtc:compensation.byOfferType.ppo
+    };
+    return {...company,drives:drives.map(withAcademicPeriod),driveCount:drives.length,
+      internshipCount:drives.filter(d=>String(d.driveType).startsWith("internship")).length,
+      fullTimeCount:drives.filter(d=>d.driveType==="full_time").length,outcomes,selectionSummary,
+      latestActivity:drives.map(d=>d.dateAnnounced||d.announcedAt||d.driveDate||d.updatedAt).filter(Boolean).sort((a,b)=>new Date(b)-new Date(a))[0]||null};
+  }).filter(company=>company.driveCount>0||company.selectionSummary.displayedCount!==null||company.selectionSummary.suppressed||company.organizationType==="competition_organizer");
   const sort=String(req.query.sort||"latest");
   rows.sort((a,b)=>sort==="name"?a.name.localeCompare(b.name):sort==="internships"?b.internshipCount-a.internshipCount:sort==="offers"?(b.outcomes.fullTimeOffers+b.outcomes.ppoOffers)-(a.outcomes.fullTimeOffers+a.outcomes.ppoOffers):new Date(b.latestActivity||0)-new Date(a.latestActivity||0));
   const total=rows.length;
-  const includedOffers=rows.flatMap(c=>publicOutcomeRows.filter(o=>o.company===c.name&&c.drives.some(drive=>drive.driveId===o.driveId)));
-  const includedDrives=rows.flatMap(c=>c.drives);
+  const includedOffers=rows.flatMap(company=>publicOutcomeRows.filter(o=>o.company===company.name&&company.drives.some(d=>d.driveId===o.driveId)));
+  const includedDrives=rows.flatMap(company=>company.drives);
   const compensation=compensationAnalytics(includedOffers,includedDrives);
-  const summary={companies:total,companiesWithInternships:rows.filter(c=>c.internshipCount>0).length,companiesWithFullTimeOffers:rows.filter(c=>c.outcomes.fullTimeOffers>0).length,internshipDrives:rows.reduce((sum,c)=>sum+c.internshipCount,0),fullTimeOfferRecords:includedOffers.filter(o=>o.offerType==="full_time").length,ppoOfferRecords:includedOffers.filter(o=>o.offerType==="ppo").length,totalOfferRecords:includedOffers.length,fullTimeCtc:compensation.byOfferType.full_time,ppoCtc:compensation.byOfferType.ppo};
+  const summary={
+    companies:total,companiesWithInternships:rows.filter(company=>company.internshipCount>0).length,
+    companiesWithFullTimeOffers:rows.filter(company=>company.outcomes.fullTimeOffers>0).length,
+    internshipDrives:rows.reduce((sum,company)=>sum+company.internshipCount,0),
+    selectionOnlyCompanies:rows.filter(company=>company.selectionSummary.classification==="selection_only_cohort").length,
+    competitionOrganizers:rows.filter(company=>company.selectionSummary.classification==="competition_organizer").length,
+    fullTimeOfferRecords:includedOffers.filter(o=>o.offerType==="full_time").length,
+    ppoOfferRecords:includedOffers.filter(o=>o.offerType==="ppo").length,totalOfferRecords:includedOffers.length,
+    fullTimeCtc:compensation.byOfferType.full_time,ppoCtc:compensation.byOfferType.ppo
+  };
   res.json({data:rows.slice((page-1)*limit,page*limit),total,page,limit,totalPages:Math.ceil(total/limit),filters:{roles,years,branches,academicPeriods:["second_year","third_year","unassigned"]},summary,dataAvailable:total>0});
 }catch(e){next(e);}});
 
-router.get("/companies/:slug",async(req,res,next)=>{try{const slug=String(req.params.slug).toLowerCase();const companies=await Company.find({...dataOriginFilter(),collegeId:collegeId(),archived:{$ne:true}}).lean();const company=companies.find(c=>c.name.toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"")===slug||String(c._id)===slug);if(!company)return res.status(404).json({message:"Company not found"});const drives=await Drive.find({...published,$or:[{companyId:company._id},{companyName:company.name}]}).sort({driveDate:-1,createdAt:-1}).lean();if(!drives.length)return res.status(404).json({message:"Company not found"});const offers=await OfferRecord.aggregate([{$match:{...publicOffers,company:company.name}},{$group:{_id:{type:"$offerType",status:"$status"},count:{$sum:1}}}]);const summary=offers.reduce((a,x)=>{a[x._id.type]||={};a[x._id.type][x._id.status]=x.count;return a;},{});res.json({data:{_id:company._id,name:company.name,website:company.website,description:company.description,logoUrl:company.logoUrl,identityVerificationStatus:company.identityVerificationStatus,publicationApprovalStatus:company.publicationApprovalStatus,drives:drives.map(withAcademicPeriod),driveCount:drives.length,offers:summary,sourceDisclosure:"Company identity and drive details are transcribed from source-cited announcements; this portal is not an official TPO confirmation.",dataAvailable:true}});}catch(e){next(e);}});
+router.get("/companies/:slug",async(req,res,next)=>{try{
+  const slug=String(req.params.slug).toLowerCase();
+  const companies=await Company.find({...dataOriginFilter(),collegeId:collegeId(),visibility:"public",publicationApprovalStatus:"approved",archived:{$ne:true}}).lean();
+  const company=companies.find(row=>row.name.toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"")===slug||String(row._id)===slug);
+  if(!company)return res.status(404).json({message:"Company not found"});
+  const selectionFilter={collegeId:collegeId(),...dataOriginFilter(),batch,company:company.name,sourceMatchStatus:"source_extracted",$or:[{visibility:"campus",publicationApprovalStatus:"pending"},{visibility:"public",publicationApprovalStatus:"approved"}]};
+  const [drives,offers,sourceSelectionCount]=await Promise.all([
+    Drive.find({...published,$or:[{companyId:company._id},{companyName:company.name}]}).sort({driveDate:-1,dateAnnounced:-1,createdAt:-1}).lean(),
+    OfferRecord.aggregate([{$match:{...publicOffers,company:company.name}},{$group:{_id:{type:"$offerType",status:"$status"},count:{$sum:1}}}]),
+    SelectionRecord.countDocuments(selectionFilter)
+  ]);
+  const summary=offers.reduce((acc,row)=>{acc[row._id.type]||={};acc[row._id.type][row._id.status]=row.count;return acc;},{});
+  const selectionSummary={displayedCount:sourceSelectionCount>=5?sourceSelectionCount:null,suppressed:sourceSelectionCount>0&&sourceSelectionCount<5};
+  const cohortType=drives.length?"detailed_internship_notices":company.organizationType==="competition_organizer"?"competition_organizer":sourceSelectionCount>0?"selection_only_cohort":"source_listed_company";
+  const cohortNote=cohortType==="selection_only_cohort"?"The source contains a selection-only cohort for this company, but it does not include a detailed internship notice in this catalogue.":cohortType==="competition_organizer"?"This organisation is listed as a competition organiser in the source. A detailed event record is not available in this catalogue.":"";
+  res.json({data:{
+    _id:company._id,name:company.name,website:company.website,description:company.description,logoUrl:company.logoUrl,
+    organizationType:company.organizationType,identityVerificationStatus:company.identityVerificationStatus,
+    publicationApprovalStatus:company.publicationApprovalStatus,
+    drives:drives.map(withAcademicPeriod),driveCount:drives.length,offers:summary,
+    selectionSummary,cohortType,cohortNote,
+    sourceDisclosure:"Company names and recruitment details are transcribed from source-cited student-shared announcements. Company identity and recruitment details have not been independently confirmed by PICT/TPO.",
+    dataAvailable:true
+  }});
+}catch(e){next(e);}});
+
 router.get("/drives/:driveId",async(req,res,next)=>{try{const d=await Drive.findOne({...published,driveId:String(req.params.driveId).slice(0,160)}).select("companyName companyId driveId title batch recordKind driveType roleTitles recruitmentYear studentSeason status announcedAt dateAnnounced registrationOpenAt registrationDeadline driveDate driveClosedAt resultDate eligibleBranches eligibleBranchesText allBranchesEligible minimumCgpa tenthPercentage twelfthPercentage backlogRule activeBacklogsAllowed backlogHistoryAllowed maximumBacklogsAllowed genderRestriction roleEligibility otherEligibilityRules eligibilitySource sourceEligibility sourceStipend sourcePpoMention sourceDuration verificationStatus jobDescription openings duration location workMode stipend stipendPeriod ppoOffered ppoCtc ppoCtcRangeMin ppoCtcRangeMax ppoCtcConditions fullTimeCtc fullTimeCtcRangeMin fullTimeCtcRangeMax compensationCurrency fullTimeCtcPeriod ppoCtcPeriod ctcUnit compensationStatus stages sourceReference sourceFile sourceEvidence sourceAcademicPeriod academicPeriodBasis periodReviewRequired furtherDriveRestriction restrictionScope eligibilitySourceReference notes").lean();if(!d)return res.status(404).json({message:"Drive not found"});res.json({data:withAcademicPeriod(d)});}catch(e){next(e);}});
 
 router.get("/updates",async(req,res,next)=>{try{const {page,limit}=pageParams(req.query);const q={...latestUpdateQuery};if(typeof req.query.company==="string")q.companyName=req.query.company.slice(0,120);if(typeof req.query.type==="string")q.category=req.query.type.slice(0,40);const from=safeDate(req.query.from),to=safeDate(req.query.to);if(from||to)q.occurredAt={...(from?{$gte:from}:{}),...(to?{$lte:to}:{})};const [data,total,allOptions]=await Promise.all([PlacementUpdate.find(q).sort({occurredAt:-1}).skip((page-1)*limit).limit(limit).select("updateId companyName driveId category title summary occurredAt sourceReference").lean(),PlacementUpdate.countDocuments(q),PlacementUpdate.find(latestUpdateQuery).distinct("companyName")]);res.json({data,total,page,limit,totalPages:Math.ceil(total/limit),filters:{companies:allOptions.sort(),types:["drive_announced","shortlist_announced","internship_result","ppo_result","full_time_result","postponed","rescheduled","cancelled","status_change","other"]},dataAvailable:total>0});}catch(e){next(e);}});

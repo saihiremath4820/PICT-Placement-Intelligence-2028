@@ -24,7 +24,7 @@ router.get("/selections/review", async (req, res, next) => {
     const data = await SelectionRecord.find({ collegeId: req.user.collegeId })
       .sort({ company: 1, driveId: 1, studentNameSnapshot: 1 })
       .limit(1000)
-      .select("studentNameSnapshot company driveId driveTitleOrRole branch branchAttributionStatus verificationStatus visibility publicationApprovalStatus sourceFile sourceEvidence selectionAnnouncementReference restrictionSourceText furtherDriveRestriction")
+      .select("studentNameSnapshot company driveId driveTitleOrRole studentRosterId rollNumber branch branchAttributionStatus officialRosterMatchStatus verificationStatus visibility publicationApprovalStatus sourceFile sourceEvidence selectionAnnouncementReference restrictionSourceText furtherDriveRestriction")
       .lean();
     res.json({ data, total: data.length });
   } catch (error) { next(error); }
@@ -99,9 +99,10 @@ router.post("/selections/import", async (req, res, next) => {
 
 router.post("/roster/match", async (req, res, next) => {
   try {
-    const result = await matchSelectionsToRoster({ collegeId: req.user.collegeId, batch: req.body?.batch || "2028" });
-    await writeAudit({req,action:"roster_match",entityType:"SelectionRecord",entityId:`batch-${req.body?.batch||"2028"}`,summary:"Matched selection records against official roster",changes:result});
-    res.json({ message: "Roster matching completed. Ambiguous names require manual review.", ...result });
+    const batch = "2028";
+    const result = await matchSelectionsToRoster({ collegeId: req.user.collegeId, batch });
+    await writeAudit({req,action:"roster_match",entityType:"SelectionRecord",entityId:`batch-${batch}`,summary:"Matched selection records against official roster; all results require manual review",changes:result});
+    res.json({ message: "Roster matching completed. Review all proposed matches and unresolved names before approval.", batch, unmatched: result.noMatch, ...result });
   } catch (error) { next(error); }
 });
 

@@ -128,7 +128,7 @@ function publicReleaseDrivePatch(drive) {
     twelfthPercentage: value("12th_percentage") ?? value("12th_or_diploma_percentage"),
     backlogRule: eligibility.backlogRule?.sourceText || "",
     duration: typeof drive.sourceDuration === "string" ? drive.sourceDuration : "",
-    stipend: Number.isFinite(Number(stipendSource.amount)) ? Number(stipendSource.amount) : null,
+    stipend: typeof stipendSource.amount === "number" && Number.isFinite(stipendSource.amount) ? stipendSource.amount : null,
     stipendPeriod, compensationCurrency: stipendSource.currency || "INR",
     ppoOffered: typeof drive.sourcePpoMention === "string" && drive.sourcePpoMention.trim() ? drive.sourcePpoMention : "not_stated",
     otherEligibilityRules: otherCriteria,

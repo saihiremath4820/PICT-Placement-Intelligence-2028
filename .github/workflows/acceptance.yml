@@ -22,7 +22,7 @@ jobs:
     env:
       CI: true
       NODE_ENV: test
-      PICT_TEST_MONGO_URI: mongodb://127.0.0.1:27017/pict_placement_intelligence_test
+      PICT_TEST_MONGO_URI: mongodb://127.0.0.1:27018/pict_placement_intelligence_test?replicaSet=rs0
       JWT_SECRET: acceptance-test-secret-not-for-production
       CRON_SECRET: acceptance-cron-secret-not-for-production
       COLLEGE_ID: PICT-TEST
@@ -37,6 +37,33 @@ jobs:
           npm install --no-audit --no-fund
           npm --prefix server install --no-audit --no-fund
           npm --prefix client install --no-audit --no-fund
+      - name: Start isolated MongoDB replica set for transaction tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          service_id="$(docker ps --filter ancestor=mongo:7.0 --format '{{.ID}}' | head -n 1)"
+          if [ -z "$service_id" ]; then
+            echo "MongoDB service container was not found" >&2
+            exit 1
+          fi
+          network="$(docker inspect -f '{{range $name, $config := .NetworkSettings.Networks}}{{$name}}{{end}}' "$service_id")"
+          docker run -d --name pict-mongo-rs --network "$network" -p 27018:27018 mongo:7.0 mongod --replSet rs0 --port 27018 --bind_ip_all
+          for attempt in $(seq 1 30); do
+            if docker exec pict-mongo-rs mongosh --quiet --port 27018 --eval 'db.adminCommand({ping:1}).ok' >/dev/null 2>&1; then
+              break
+            fi
+            sleep 2
+          done
+          docker exec pict-mongo-rs mongosh --quiet --port 27018 --eval 'rs.initiate({_id:"rs0",members:[{_id:0,host:"127.0.0.1:27018"}]})'
+          for attempt in $(seq 1 30); do
+            if docker exec pict-mongo-rs mongosh --quiet --port 27018 --eval 'db.hello().isWritablePrimary' | grep -q true; then
+              echo "MongoDB replica set rs0 is primary"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "MongoDB replica set did not become primary" >&2
+          exit 1
       - name: Server syntax checks
         run: npm --prefix server run check
       - name: Server unit and API tests (including Mongo persistence)
@@ -49,6 +76,9 @@ jobs:
         run: npm --prefix client run test:e2e
       - name: Verify patch whitespace
         run: git diff --check
+      - name: Remove isolated MongoDB replica set
+        if: always()
+        run: docker rm -f pict-mongo-rs || true
       - name: Upload browser evidence
         if: always()
         uses: actions/upload-artifact@v4

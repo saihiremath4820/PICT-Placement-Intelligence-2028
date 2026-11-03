@@ -5,12 +5,14 @@ const Login = lazy(() => import("./pages/Login"));
 const Selections = lazy(() => import("./pages/Selections"));
 const AdminTools = lazy(() => import("./pages/AdminTools"));
 const PublicAnalyticsPage = lazy(() => import("./pages/PublicAnalyticsPage"));
+const PublicSelections = lazy(() => import("./pages/PublicSelections"));
 import { CompanyProfile, DriveDetail, FeedbackPage, PublicLayout } from "./pages/PublicPages";
 import PublicHome from "./pages/PublicHome";
 import PublicCompanies from "./pages/PublicCompanies";
 
-function Protected({user,children,roles}) {
+function Protected({user,checking,children,roles}) {
   const location=useLocation();
+  if(checking)return <div className="loading-screen" role="status">Checking campus access…</div>;
   if(!user)return <Navigate to="/login" state={{from:location.pathname}} replace/>;
   if(roles&&!roles.includes(user.role))return <Navigate to="/" replace/>;
   return children;
@@ -41,23 +43,28 @@ export default function App() {
     navigate("/");
   }
 
-  if(checking)return <div className="loading-screen">
-    <div>Connecting to PICT Placement Intelligence…
-      {backendWaking && <p className="muted" role="status">The backend may be waking after inactivity. Keep this page open; the first response can take around a minute on the free hosting plan.</p>}
-    </div>
-  </div>;
-
   return <Suspense fallback={<div className="loading-screen" role="status">Loading page…</div>}>
     <Routes>
       <Route path="/login" element={user?<Navigate to="/admin" replace/>:<Login onSuccess={setUser}/>}/>
-      <Route path="/admin/*" element={<Protected user={user} roles={["admin","tpo"]}><AdminTools/></Protected>}/>
-      <Route path="/selected-students" element={<Protected user={user}><PublicLayout user={user} onLogout={logout}><Selections/></PublicLayout></Protected>}/>
+      <Route path="/admin/*" element={<Protected user={user} checking={checking} roles={["admin","tpo"]}><AdminTools/></Protected>}/>
+      <Route path="/selected-students" element={<Protected user={user} checking={checking}><PublicLayout user={user} onLogout={logout}><Selections/></PublicLayout></Protected>}/>
       <Route path="/feedback" element={<PublicLayout user={user}><FeedbackPage/></PublicLayout>}/>
       <Route path="/correction" element={<PublicLayout user={user}><FeedbackPage kind="correction"/></PublicLayout>}/>
       <Route path="/companies" element={<PublicLayout user={user}><PublicCompanies/></PublicLayout>}/>
       <Route path="/companies/:slug" element={<PublicLayout user={user}><CompanyProfile user={user}/></PublicLayout>}/>
       <Route path="/drives/:driveId" element={<PublicLayout user={user}><DriveDetail/></PublicLayout>}/>
-      {["/selections","/branches","/pay","/eligibility","/timeline","/updates","/recap","/about"].map(path=><Route key={path} path={path} element={<PublicLayout user={user}><PublicAnalyticsPage path={path}/></PublicLayout>}/>)}
+      <Route path="/selections" element={<PublicLayout user={user}><PublicSelections/></PublicLayout>}/>
+      {["/branches", "/pay", "/eligibility", "/timeline", "/updates", "/recap", "/about"].map(path => (
+        <Route
+          key={path}
+          path={path}
+          element={
+            <PublicLayout user={user}>
+              <PublicAnalyticsPage path={path} />
+            </PublicLayout>
+          }
+        />
+      ))}
       <Route path="/" element={<PublicLayout user={user} onLogout={logout}><PublicHome/></PublicLayout>}/>
       <Route path="*" element={<Navigate to="/" replace/>}/>
     </Routes>

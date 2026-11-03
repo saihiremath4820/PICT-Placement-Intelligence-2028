@@ -115,7 +115,7 @@ for (const viewport of viewports) {
       const nav = page.getByRole("navigation", { name: "Primary navigation" });
       await expect(nav).toBeVisible();
       await expect(page.getByRole("button", { name: /navigation/ })).toBeHidden();
-      for (const label of ["Overview", "Companies", "Offers", "Branches", "Pay", "Eligibility", "Timeline", "Updates", "Recap", "About", "Selected students"]) await expect(nav.getByRole("link", { name: label, exact: true })).toBeVisible();
+      for (const label of ["Overview", "Companies", "Selections", "Branches", "Pay", "Eligibility", "Timeline", "Updates", "Recap", "About"]) await expect(nav.getByRole("link", { name: label, exact: true })).toBeVisible();
       await nav.getByRole("link", { name: "Updates", exact: true }).click();
       await expect(page).toHaveURL(/\/updates$/);
       await expect(nav.getByRole("link", { name: "Updates", exact: true })).toHaveAttribute("aria-current", "page");
@@ -153,6 +153,29 @@ for (const viewport of viewports) {
       await expect(page).toHaveURL(/search=Fixture\+Co/);
       await page.getByLabel("Sort").selectOption("internships");
       await expect(page).toHaveURL(/sort=internships/);
+    });
+
+    if (viewport.width === 1440) test("About page loads the methodology endpoint", async ({ page }) => {
+      let requested = false;
+      await page.route("http://localhost:5000/api/**", async route => {
+        const url = new URL(route.request().url());
+        if (url.pathname.endsWith("/auth/me")) return route.fulfill({ status: 401, contentType: "application/json", body: "{}" });
+        if (url.pathname.endsWith("/public/methodology")) {
+          requested = true;
+          return route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            body: JSON.stringify({
+              dataAvailable: true,
+              sections: [{ title: "Source and verification", text: "Synthetic methodology fixture." }]
+            })
+          });
+        }
+        return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ data: [], dataAvailable: false, sections: [], filters: {} }) });
+      });
+      await page.goto("/about");
+      await expect(page.getByRole("heading", { name: "Source and verification" })).toBeVisible();
+      expect(requested).toBe(true);
     });
   });
 }

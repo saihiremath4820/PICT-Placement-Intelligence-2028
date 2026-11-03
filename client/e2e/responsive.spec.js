@@ -115,7 +115,7 @@ for (const viewport of viewports) {
       const nav = page.getByRole("navigation", { name: "Primary navigation" });
       await expect(nav).toBeVisible();
       await expect(page.getByRole("button", { name: /navigation/ })).toBeHidden();
-      for (const label of ["Overview", "Companies", "Offers", "Branches", "Pay", "Eligibility", "Timeline", "Updates", "Recap", "About", "Selected students"]) await expect(nav.getByRole("link", { name: label, exact: true })).toBeVisible();
+      for (const label of ["Overview", "Companies", "Selections", "Branches", "Pay", "Eligibility", "Timeline", "Updates", "Recap", "About"]) await expect(nav.getByRole("link", { name: label, exact: true })).toBeVisible();
       await nav.getByRole("link", { name: "Updates", exact: true }).click();
       await expect(page).toHaveURL(/\/updates$/);
       await expect(nav.getByRole("link", { name: "Updates", exact: true })).toHaveAttribute("aria-current", "page");

@@ -21,12 +21,60 @@ router.patch("/submissions/:id", async (req, res, next) => { try { const { statu
 
 router.get("/selections/review", async (req, res, next) => {
   try {
+    const eligibleCount = await SelectionRecord.countDocuments({
+      collegeId: req.user.collegeId,
+      batch: "2028",
+      branchAttributionStatus: "verified_official_roster",
+      studentRosterId: { $exists: true, $ne: null },
+      publicationApprovalStatus: { $ne: "rejected" }
+    });
     const data = await SelectionRecord.find({ collegeId: req.user.collegeId })
       .sort({ company: 1, driveId: 1, studentNameSnapshot: 1 })
       .limit(1000)
-      .select("studentNameSnapshot company driveId driveTitleOrRole studentRosterId rollNumber branch branchAttributionStatus officialRosterMatchStatus verificationStatus visibility publicationApprovalStatus sourceFile sourceEvidence selectionAnnouncementReference restrictionSourceText furtherDriveRestriction")
+      .select("batch studentNameSnapshot company driveId driveTitleOrRole studentRosterId rollNumber branch branchAttributionStatus officialRosterMatchStatus verificationStatus visibility publicationApprovalStatus sourceFile sourceEvidence selectionAnnouncementReference restrictionSourceText furtherDriveRestriction")
       .lean();
-    res.json({ data, total: data.length });
+    res.json({ data, total: data.length, eligibleCount });
+  } catch (error) { next(error); }
+});
+
+router.post("/selections/bulk-approval", async (req, res, next) => {
+  try {
+    const scope = { collegeId: req.user.collegeId, batch: "2028" };
+    const eligibleFilter = {
+      ...scope,
+      branchAttributionStatus: "verified_official_roster",
+      studentRosterId: { $exists: true, $ne: null },
+      publicationApprovalStatus: { $ne: "rejected" }
+    };
+    const [eligible, alreadyApproved] = await Promise.all([
+      SelectionRecord.countDocuments(eligibleFilter),
+      SelectionRecord.countDocuments({ ...eligibleFilter, publicationApprovalStatus: "approved", visibility: "public" })
+    ]);
+    const result = await SelectionRecord.updateMany({
+      ...eligibleFilter,
+      $or: [
+        { publicationApprovalStatus: { $ne: "approved" } },
+        { visibility: { $ne: "public" } }
+      ]
+    }, {
+      $set: {
+        publicationApprovalStatus: "approved",
+        visibility: "public",
+        publicationApprovedBy: req.user._id,
+        publicationApprovedAt: new Date()
+      }
+    });
+    const approved = result.modifiedCount ?? result.nModified ?? 0;
+    const skipped = Math.max(0, await SelectionRecord.countDocuments(scope) - eligible);
+    await writeAudit({
+      req,
+      action: "selection_bulk_approval",
+      entityType: "SelectionRecord",
+      entityId: `batch-2028-${req.user.collegeId}`,
+      summary: `Bulk aggregate publication approval for batch 2028: ${result.matchedCount ?? result.n ?? 0} matched, ${approved} modified`,
+      changes: { batch: "2028", matchedCount: result.matchedCount ?? result.n ?? 0, modifiedCount: approved, eligible, approved, alreadyApproved, skipped }
+    });
+    res.json({ eligible, approved, alreadyApproved, skipped });
   } catch (error) { next(error); }
 });
 

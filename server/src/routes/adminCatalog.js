@@ -123,7 +123,7 @@ function publicReleaseDrivePatch(drive) {
   return {
     published: true, reviewStatus: "reviewed", verificationStatus: "source_checked",
     status: "closed", applicationState: "deadline_passed",
-    allBranchesEligible: /^All\\s+(Branches|UG)$/i.test(String(drive.eligibleBranchesText || "").trim()),
+    allBranchesEligible: /^All\s+(Branches|UG)$/i.test(String(drive.eligibleBranchesText || "").trim()),
     minimumCgpa: value("cgpa"), tenthPercentage: value("10th_percentage"),
     twelfthPercentage: value("12th_percentage") ?? value("12th_or_diploma_percentage"),
     backlogRule: eligibility.backlogRule?.sourceText || "",
@@ -183,7 +183,7 @@ router.get("/source-publication/preview", async (req,res,next)=>{try{
   const previewToken=snapshot.ready?signPreview(process.env.JWT_SECRET,req.user.collegeId,"pict_public_release",snapshot.manifest,Date.now()+10*60*1000):null;
   res.json({
     ready:snapshot.ready, checks:snapshot.checks,
-    companies:snapshot.companies.map(co=>({name:co.name,identityVerificationStatus:co.identityVerificationStatus})),
+    companies:snapshot.companies.map(co=>({name:co.name,organizationType:co.organizationType,identityVerificationStatus:co.identityVerificationStatus})),
     drives:snapshot.drives.map(d=>({
       driveId:d.driveId,companyName:d.companyName,title:d.title,academicPeriod:d.sourceAcademicPeriod,
       academicPeriodBasis:d.academicPeriodBasis,driveDate:d.driveDate||null,noticeDate:d.dateAnnounced||d.announcedAt||null,

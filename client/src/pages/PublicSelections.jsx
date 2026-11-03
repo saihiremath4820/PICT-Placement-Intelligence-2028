@@ -36,7 +36,7 @@ export default function PublicSelections() {
 
     {error ? <div className="empty-state"><b>Selection summary is temporarily unavailable.</b><span>Please refresh the page and try again.</span></div> : <>
       <div className="metric-grid public-metrics insight-metrics">
-        <Metric label="SOURCE-REPORTED SELECTION RECORDS" value={data.sourceReportedSelectionRecords} note="Individual names are not displayed" />
+        <Metric label="RECORDS INCLUDED IN ANONYMOUS PUBLIC COUNTS" value={data.sourceReportedSelectionRecords} note="Only anonymous aggregates are displayed" />
         <Metric label="OFFICIAL ROSTER-MATCHED RECORDS" value={data.rosterMatchedRecords} note="Only confirmed student identities count here" />
         <Metric label="SMALL COHORT RECORDS NOT ITEMIZED" value={data.suppressedRecordCount} note="Groups smaller than five are combined" />
         <Metric label="PPO / FULL-TIME OFFER RECORDS" value={data.publicLaterStageOfferRecords} note="Later-stage outcomes are tracked separately" />

@@ -19,13 +19,30 @@ function academicPeriod(value) {
   return key < calendar.transitionDate ? "second_year" : "third_year";
 }
 
+function academicPeriodForDrive(drive = {}) {
+  const dateBased = academicPeriod(drive.driveDate);
+  if (dateBased !== "unassigned") return dateBased;
+  return ["second_year", "third_year"].includes(drive.sourceAcademicPeriod)
+    ? drive.sourceAcademicPeriod
+    : "unassigned";
+}
+
 function withAcademicPeriod(drive) {
-  return { ...drive, academicPeriod: academicPeriod(drive.driveDate) };
+  const hasDriveDate = !!dateKey(drive.driveDate);
+  return {
+    ...drive,
+    academicPeriod: academicPeriodForDrive(drive),
+    academicPeriodBasisLabel: hasDriveDate
+      ? "Based on recorded drive date"
+      : drive.sourceAcademicPeriod
+        ? (drive.academicPeriodBasis || "Based on source announcement; confirmation may be required")
+        : "Drive date not recorded"
+  };
 }
 
 function filterAcademicPeriod(drives, period) {
   if (!period) return drives;
-  return drives.filter(drive => academicPeriod(drive.driveDate) === period);
+  return drives.filter(drive => academicPeriodForDrive(drive) === period);
 }
 
-module.exports = { calendar, dateKey, academicPeriod, withAcademicPeriod, filterAcademicPeriod };
+module.exports = { calendar, dateKey, academicPeriod, academicPeriodForDrive, withAcademicPeriod, filterAcademicPeriod };
